@@ -324,7 +324,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
         z = inp.c * inp.atr_14_pct
         y_rounded = round_ratio(y)
 
-        # Mode and anchor
+        # Mode and anchor (fixed to initial_price whenever a position exists)
         if len(inp.holdings) == 0:
             mode: Literal["new", "rebalance"] = "new"
             q0 = floor_int((b_eff * inp.P0) / inp.initial_price)
@@ -349,7 +349,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
             mode = "rebalance"
             q0 = None
             c_now = sum((lot.price * Decimal(lot.shares) for lot in inp.holdings), ZERO)
-            p_anchor = min(lot.price for lot in inp.holdings)
+            p_anchor = inp.initial_price
             m = sum(1 for lot in inp.holdings if lot.type == "grid")
             effective_lots = list(inp.holdings)
 
@@ -444,7 +444,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
         if n_rem <= 0:
             warnings.append(WarningItem(code="GRID_FULL", message=WARNING_MESSAGES["GRID_FULL"]))
 
-        # Future grid levels
+        # Future grid levels: fixed coordinates j = m + 1 .. N (step s = 1 .. N_rem)
         future_grid: list[FutureGridLevel] = []
         r_new: Decimal | None = None
         if not warnings:
@@ -457,10 +457,11 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
             one_plus_z = ONE + z
             one_plus_r = ONE + r_new
 
-            for j in range(1, n_rem + 1):
+            for step in range(1, n_rem + 1):
+                j = m + step
                 p_j = round_price(p_anchor * (one_minus_x**j))
                 p_j_max = round_price(p_j * one_plus_y)
-                c_theo_j = b_eff if j == n_rem else c_now * (one_plus_r**j)
+                c_theo_j = b_eff if step == n_rem else c_now * (one_plus_r**step)
                 budget_j = c_theo_j - (c_now + cum_e)
                 denom = p_j * one_plus_y
                 q_j = max(0, floor_int(budget_j / denom)) if denom > ZERO else 0
