@@ -113,8 +113,10 @@ def test_calculator_compute_rounds_trail_buffer_y_to_two_pct_decimals(make_clien
     body = resp.json()
     # 0.1 * 0.02567 = 0.002567 (0.2567%) -> 0.0026 (0.26%), formatted to 6 decimals
     assert body["params_summary"]["y"] == "0.002600"
+    assert body["dashboard"]["P_anchor"] == "1000.00"
     assert body["holdings"][1]["tp_trail_pct"] == "0.002600"
     assert body["holdings"][1]["reverse_buy"]["buy_trail_pct"] == "0.002600"
+    assert body["future_grid"][0]["j"] == 2
     assert body["future_grid"][0]["buy_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["reverse_sell"]["sell_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["P_j_max"] == "943.35"
@@ -151,6 +153,41 @@ def test_calculator_compute_cumulative_post_retain_pool_in_api_response(make_cli
     assert grid_hi["retain_shares"] == 1
     assert grid_hi["sell_shares"] == 24
     assert grid_hi["proj_base_pool"] == "7.32"
+
+
+def test_calculator_compute_rebalance_fixed_anchor_and_absolute_levels(make_client) -> None:
+    client = make_client()
+    resp = client.post(
+        "/api/v1/calculator/compute",
+        json={
+            "symbol": "AAPL",
+            "B": "10000",
+            "initial_price": "100",
+            "P0": "0.3",
+            "a": "0.6",
+            "b": "0.1",
+            "c": "0.5",
+            "K": "2.4",
+            "atr_14_pct": "0.04",
+            "atr_50_pct": "0.05",
+            "holdings": [
+                {"id": "base-1", "type": "base", "price": "99.95", "shares": 31},
+                {"id": "grid-1", "type": "grid", "price": "90.00", "shares": 25},
+            ],
+            "current_price": "92.00",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["mode"] == "rebalance"
+    assert body["params_summary"]["N"] == 4
+    assert body["params_summary"]["N_rem"] == 3
+    assert body["dashboard"]["P_anchor"] == "100.00"
+    assert [(lvl["j"], lvl["P_j"], lvl["breached"]) for lvl in body["future_grid"]] == [
+        (2, "94.09", True),
+        (3, "91.27", False),
+        (4, "88.53", False),
+    ]
 
 
 def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_client) -> None:

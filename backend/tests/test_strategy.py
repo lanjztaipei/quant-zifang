@@ -240,7 +240,7 @@ def test_gc04_rebalance_bankers_rounding_and_bidirectional_orders() -> None:
 
     db = res.dashboard
     assert db.C_now == Decimal("5412.50")
-    assert db.P_anchor == Decimal("96.50")
+    assert db.P_anchor == Decimal("100.00")
     assert db.total_shares == 55
     assert db.base_shares == 30
     assert db.grid_shares == 25
@@ -272,18 +272,18 @@ def test_gc04_rebalance_bankers_rounding_and_bidirectional_orders() -> None:
     assert grid_lot.reverse_buy.buy_max_price == Decimal("95.86")
     assert grid_lot.reverse_buy.shares == 25
 
-    # Future grid L1: 96.5 * 0.97 = 93.605 -> banker's rounding = 93.60
+    # Future grid L2 (fixed anchor 100.00, m=1 -> j=2): 100 * 0.97^2 = 94.09
     assert len(res.future_grid) == 1
-    lvl1 = res.future_grid[0]
-    assert lvl1.j == 1
-    assert lvl1.P_j == Decimal("93.60")
-    assert lvl1.P_j_max == Decimal("93.97")
-    assert lvl1.Q_j == 48
-    assert lvl1.cum_invest == Decimal("9914.29")
-    assert lvl1.TP_j == Decimal("95.47")
-    assert lvl1.breached is False
-    assert lvl1.reverse_sell.retain_shares == 0
-    assert lvl1.reverse_sell.sell_shares == 48
+    lvl2 = res.future_grid[0]
+    assert lvl2.j == 2
+    assert lvl2.P_j == Decimal("94.09")
+    assert lvl2.P_j_max == Decimal("94.47")
+    assert lvl2.Q_j == 48
+    assert lvl2.cum_invest == Decimal("9937.85")
+    assert lvl2.TP_j == Decimal("95.97")
+    assert lvl2.breached is False
+    assert lvl2.reverse_sell.retain_shares == 0
+    assert lvl2.reverse_sell.sell_shares == 48
 
 
 def test_gc05a_no_position() -> None:
@@ -377,7 +377,7 @@ def test_gc05c_grid_full() -> None:
 
     db = res.dashboard
     assert db.C_now == Decimal("9941.32")
-    assert db.P_anchor == Decimal("94.09")
+    assert db.P_anchor == Decimal("100.00")
     assert db.total_shares == 103
     assert db.base_shares == 30
     assert db.grid_shares == 73
@@ -429,7 +429,7 @@ def test_gc05g_budget_exhausted_and_grid_full() -> None:
     assert res.future_grid == ()
     db = res.dashboard
     assert db.C_now == Decimal("11070.40")
-    assert db.P_anchor == Decimal("94.09")
+    assert db.P_anchor == Decimal("100.00")
     assert db.total_shares == 115
     assert db.base_shares == 30
     assert db.grid_shares == 85
@@ -478,7 +478,7 @@ def test_gc06_profit_rollover_and_retain_shares() -> None:
     db = res.dashboard
     assert db.B_eff == Decimal("10500.00")
     assert db.C_now == Decimal("5412.50")
-    assert db.P_anchor == Decimal("96.50")
+    assert db.P_anchor == Decimal("100.00")
     assert db.total_shares == 55
     assert db.base_shares == 30
     assert db.grid_shares == 25
@@ -501,18 +501,18 @@ def test_gc06_profit_rollover_and_retain_shares() -> None:
     assert lot2.reverse_buy.shares == 24
 
     assert len(res.future_grid) == 1
-    lvl1 = res.future_grid[0]
-    assert lvl1.j == 1
-    assert lvl1.P_j == Decimal("93.60")
-    assert lvl1.P_j_max == Decimal("93.97")
-    assert lvl1.Q_j == 54
-    assert lvl1.cum_invest == Decimal("10477.01")
-    assert lvl1.TP_j == Decimal("95.47")
-    assert lvl1.breached is True
-    assert lvl1.reverse_sell.expected_profit == Decimal("90.67")
-    assert lvl1.reverse_sell.proj_base_pool == Decimal("21.92")
-    assert lvl1.reverse_sell.retain_shares == 1
-    assert lvl1.reverse_sell.sell_shares == 53
+    lvl2 = res.future_grid[0]
+    assert lvl2.j == 2
+    assert lvl2.P_j == Decimal("94.09")
+    assert lvl2.P_j_max == Decimal("94.47")
+    assert lvl2.Q_j == 53
+    assert lvl2.cum_invest == Decimal("10409.24")
+    assert lvl2.TP_j == Decimal("95.97")
+    assert lvl2.breached is True
+    assert lvl2.reverse_sell.expected_profit == Decimal("89.47")
+    assert lvl2.reverse_sell.proj_base_pool == Decimal("21.06")
+    assert lvl2.reverse_sell.retain_shares == 1
+    assert lvl2.reverse_sell.sell_shares == 52
 
 
 @pytest.mark.parametrize(
@@ -609,26 +609,28 @@ def test_trail_buffer_y_rounded_before_downstream_calculations() -> None:
     # 952.90 * (1 + 0.0026) = 955.37754 -> 955.38 (raw 0.00255 would give 955.33)
     assert grid_lot.reverse_buy.buy_max_price == Decimal("955.38")
 
+    assert res.dashboard.P_anchor == Decimal("1000.00")
     assert len(res.future_grid) == 1
-    lvl1 = res.future_grid[0]
-    assert lvl1.P_j == Decimal("940.90")
-    assert lvl1.buy_trail_pct == Decimal("0.002600")
+    lvl2 = res.future_grid[0]
+    assert lvl2.j == 2
+    assert lvl2.P_j == Decimal("940.90")
+    assert lvl2.buy_trail_pct == Decimal("0.002600")
     # 940.90 * (1 + 0.0026) = 943.34634 -> 943.35 (raw 0.00255 would give 943.30)
-    assert lvl1.P_j_max == Decimal("943.35")
-    assert lvl1.Q_j == 48
+    assert lvl2.P_j_max == Decimal("943.35")
+    assert lvl2.Q_j == 48
     # 54250 + 48 * 940.90 * (1 + 0.0013) = 99471.91216 -> 99471.91 (raw 0.00255 would give 99470.78)
-    assert lvl1.cum_invest == Decimal("99471.91")
-    assert lvl1.reverse_sell.sell_trail_pct == Decimal("0.002600")
+    assert lvl2.cum_invest == Decimal("99471.91")
+    assert lvl2.reverse_sell.sell_trail_pct == Decimal("0.002600")
 
 
 def test_trail_buffer_y_rounded_affects_q_j_denominator() -> None:
-    # Budget_1 = 2072.50 - 1100 = 972.50, P_1 = 97.00
-    # With raw y=0.00255: 972.50 / (97 * 1.00255) = 10.00027 -> Q_1 = 10
-    # With rounded y=0.0026: 972.50 / (97 * 1.0026) = 9.99977 -> Q_1 = 9
+    # m=1 -> j=2, P_2 = 100 * 0.97^2 = 94.09, Budget_2 = 2043.32 - 1100 = 943.32
+    # With raw y=0.00255: 943.32 / (94.09 * 1.00255) = 10.00022 -> Q_2 = 10
+    # With rounded y=0.0026: 943.32 / (94.09 * 1.0026) = 9.99972 -> Q_2 = 9
     res = compute_strategy(
         StrategyInput(
             symbol="AAPL",
-            B=Decimal("2072.50"),
+            B=Decimal("2043.32"),
             initial_price=Decimal("100"),
             P0=Decimal("0.3"),
             a=Decimal("0.6"),
@@ -646,6 +648,8 @@ def test_trail_buffer_y_rounded_affects_q_j_denominator() -> None:
 
     assert res.params_summary.y == Decimal("0.002600")
     assert len(res.future_grid) == 1
+    assert res.future_grid[0].j == 2
+    assert res.future_grid[0].P_j == Decimal("94.09")
     assert res.future_grid[0].Q_j == 9
 
 
@@ -695,15 +699,18 @@ def test_cumulative_pool_prevents_double_spending_and_keeps_future_grid_independ
     assert grid_hi.reverse_buy is not None
     assert grid_hi.reverse_buy.shares == 25
 
-    # Future grid L1 independently uses initial base_profit_pool=90 (not running_pool=17.83)
-    # Q_1=10, P_1=93.60, TP_1=95.47, TP_est_1=95.27906 -> delta_pi=16.79, pool=90+5.04=95.04
-    assert len(res.future_grid) >= 1
-    lvl1 = res.future_grid[0]
-    assert lvl1.Q_j == 10
-    assert lvl1.reverse_sell.expected_profit == Decimal("16.79")
-    assert lvl1.reverse_sell.proj_base_pool == Decimal("95.04")
-    assert lvl1.reverse_sell.retain_shares == 0
-    assert lvl1.reverse_sell.sell_shares == 10
+    # Future grid L3 (m=2 -> j=3) independently uses initial base_profit_pool=90
+    # (not running_pool=17.83): P_3=91.27, Q_3=10, TP_3=93.10, TP_est_3=92.9138
+    # -> delta_pi=16.44, pool_avail=94.93 -> retains 1 share, post-retain balance=2.02
+    assert len(res.future_grid) == 8
+    lvl3 = res.future_grid[0]
+    assert lvl3.j == 3
+    assert lvl3.P_j == Decimal("91.27")
+    assert lvl3.Q_j == 10
+    assert lvl3.reverse_sell.expected_profit == Decimal("16.44")
+    assert lvl3.reverse_sell.proj_base_pool == Decimal("2.02")
+    assert lvl3.reverse_sell.retain_shares == 1
+    assert lvl3.reverse_sell.sell_shares == 9
 
 
 def test_cumulative_pool_accumulates_across_lots_to_unlock_retain_share() -> None:
@@ -770,3 +777,162 @@ def test_cumulative_pool_equal_tp_breaks_tie_by_input_order() -> None:
     assert second.id == "grid-second"
     assert second.retain_shares == 0
     assert second.proj_base_pool == Decimal("17.76")
+
+
+def test_bankers_rounding_on_grid_price() -> None:
+    # 96.50 * 0.97 = 93.605 -> 93.60 (round to even)
+    # 95.50 * 0.97 = 92.635 -> 92.64 (round to even)
+    res_even_down = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("96.50"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("0.6"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+        )
+    )
+    assert res_even_down.future_grid[0].P_j == Decimal("93.60")
+
+    res_even_up = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("95.50"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("0.6"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+        )
+    )
+    assert res_even_up.future_grid[0].P_j == Decimal("92.64")
+
+
+def test_fixed_anchor_ignores_base_weighted_cost_after_settlement() -> None:
+    # After settling all grid lots with retain_shares=1, base lot cost shifted to 99.95,
+    # but P_anchor stays fixed at initial_price=100.00 and future grid starts at j=1..3.
+    res = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("100.00"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("1.8"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+            realized_profit=Decimal("48.25"),
+            base_profit_pool=Decimal("6.04"),
+            holdings=(
+                HoldingLotInput(id="base-1", type="base", price=Decimal("99.95"), shares=31),
+            ),
+        )
+    )
+
+    assert res.mode == "rebalance"
+    assert res.m == 0
+    assert res.params_summary.N == 3
+    assert res.params_summary.N_rem == 3
+    assert res.dashboard.P_anchor == Decimal("100.00")
+    assert [lvl.j for lvl in res.future_grid] == [1, 2, 3]
+    assert [lvl.P_j for lvl in res.future_grid] == [
+        Decimal("97.00"),
+        Decimal("94.09"),
+        Decimal("91.27"),
+    ]
+
+
+def test_rebalance_strict_fixed_levels_no_filtering_on_gap_down_or_overlap() -> None:
+    # Gap-down / slippage: m=1 grid lot filled at 88.00 (below L2=94.09, L3=91.27, L4=88.53).
+    # Future grid strictly emits j=2..4 at fixed coordinates without filtering or deduplication.
+    res_gap = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("100.00"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("2.4"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+            holdings=(
+                HoldingLotInput(id="base-1", type="base", price=Decimal("100.00"), shares=30),
+                HoldingLotInput(id="grid-gap", type="grid", price=Decimal("88.00"), shares=25),
+            ),
+            current_price=Decimal("90.00"),
+        )
+    )
+
+    assert res_gap.m == 1
+    assert res_gap.params_summary.N == 4
+    assert res_gap.params_summary.N_rem == 3
+    assert res_gap.dashboard.P_anchor == Decimal("100.00")
+    assert [lvl.j for lvl in res_gap.future_grid] == [2, 3, 4]
+    assert [lvl.P_j for lvl in res_gap.future_grid] == [
+        Decimal("94.09"),
+        Decimal("91.27"),
+        Decimal("88.53"),
+    ]
+    assert [lvl.breached for lvl in res_gap.future_grid] == [True, True, False]
+
+    # Partial take-profit overlap: L1 settled, only L2 (94.09) remains -> m=1,
+    # next future grid still emits j=2 at 94.09 without skipping duplicate price.
+    res_overlap = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("100.00"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("1.8"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+            holdings=(
+                HoldingLotInput(id="base-1", type="base", price=Decimal("100.00"), shares=30),
+                HoldingLotInput(id="grid-l2", type="grid", price=Decimal("94.09"), shares=25),
+            ),
+        )
+    )
+
+    assert res_overlap.dashboard.P_anchor == Decimal("100.00")
+    assert [lvl.j for lvl in res_overlap.future_grid] == [2, 3]
+    assert [lvl.P_j for lvl in res_overlap.future_grid] == [Decimal("94.09"), Decimal("91.27")]
+
+
+def test_rebalance_grid_only_without_base_uses_initial_price_anchor() -> None:
+    res = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("100.00"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("1.8"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+            holdings=(
+                HoldingLotInput(id="grid-1", type="grid", price=Decimal("92.00"), shares=25),
+            ),
+        )
+    )
+
+    assert res.mode == "rebalance"
+    assert res.m == 1
+    assert res.dashboard.P_anchor == Decimal("100.00")
+    assert [lvl.j for lvl in res.future_grid] == [2, 3]
+    assert [lvl.P_j for lvl in res.future_grid] == [Decimal("94.09"), Decimal("91.27")]

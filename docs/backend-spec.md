@@ -55,7 +55,7 @@
 ### 3.1 輸入與驗證
 
 - **輸入欄位**：`symbol`、`B`、`initial_price`、`P0`（預設 `0.30`）、`a`（預設 `0.6`）、`b`（預設 `0.1`）、`c`（預設 `0.5`）、`K`（預設 `6`）、`realized_profit`（預設 `0`）、`base_profit_pool`（預設 `0`）、`atr_14_pct`、`atr_50_pct`、`holdings`（預設空）、`current_price`（選填）。
-- `initial_price` 與 `P0` 皆為必填；實戰模式下 `initial_price` 不參與網格價格計算，`P0` 作為網格停利獲利撥入底倉獲利池的比例。
+- `initial_price` 與 `P0` 皆為必填；`initial_price` 在新建倉與實戰模式下皆作為所有網格線的固定錨點基準價（`P_anchor`），`P0` 在新建倉用於計算初始底倉股數，在實戰模式作為網格停利獲利撥入底倉獲利池的比例。
 - **驗證條件（不通過回 `422 VALIDATION_ERROR`）**：
   - `symbol` 轉大寫後須符合 `^[A-Z0-9.\-]{1,10}$`
   - `B > 0`、`initial_price > 0`、`0 < P0 ≤ 1`
@@ -77,11 +77,12 @@
 
 ### 3.3 模式與錨點
 
+- **固定錨點原則**：只要存在持股部位，所有網格線永遠以初始建倉基準價 `initial_price` 為固定錨點（`P_anchor = initial_price`），建立時間不變的固定價格座標系，不隨已成交價格、停利結算或留股加權成本而移動。
 - **新建倉模式（`mode = "new"`，`holdings` 為空）**：
   - `Q0 = ⌊B_eff × P0 / initial_price⌋`、`C_now = Q0 × initial_price`、`P_anchor = initial_price`（`Q0 = 0` 時為 `null`）、`m = 0`。
   - `Q0 > 0` 時，回傳一筆建議底倉（`type = "base"`、`id = null`、`price = initial_price`、`shares = Q0`）；`Q0 = 0` 時 `holdings = []`。
 - **實戰模式（`mode = "rebalance"`，`holdings` 不為空）**：
-  - `C_now = Σ(price × shares)`、`P_anchor = min(price)`、`m = type 為 "grid" 的筆數`。
+  - `C_now = Σ(price × shares)`、`P_anchor = initial_price`、`m = type 為 "grid" 的筆數`。
 
 ### 3.4 已成交持股明細與停利子母單
 
@@ -102,20 +103,20 @@
     - `buy_max_price = round_price(buy_trigger_price × (1 + y))`
     - `shares = sell_shares`
 
-### 3.5 邊界條件與未來加碼網格（`j = 1…N_rem`）
+### 3.5 邊界條件與未來加碼網格（固定刻度 `j = m + 1…N`）
 
 - `N_rem = N − m`，依序檢查以下條件並加入警示：
   1. `C_now ≤ 0` → `NO_POSITION`
   2. `C_now ≥ B_eff` → `BUDGET_EXHAUSTED`
   3. `N_rem ≤ 0` → `GRID_FULL`
-- 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生 `j = 1…N_rem` 層：
+- 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生剩餘 `s = 1…N_rem` 步，對應固定座標系的絕對網格層數 `j = m + s`（即第 `m + 1` 層至第 `N` 層；新建倉 `m = 0` 時為 `1…N`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
   1. `r_new = (B_eff / C_now)^(1 / N_rem) − 1`
   2. `P_j = round_price(P_anchor × (1 − x)^j)`（後續計算一律採用捨入後的 `P_j`）
   3. `buy_trail_pct = round_ratio(y)`、`P_j_max = round_price(P_j × (1 + y))`
-  4. `C_theo(j) = C_now × (1 + r_new)^j`；最後一層（`j = N_rem`）直接設為 `B_eff`
-  5. `Budget_j = C_theo(j) − (C_now + Σ_{k<j} E_k)`，其中 `E_k = Q_k × P_k × (1 + 0.5y)`
+  4. `C_theo(s) = C_now × (1 + r_new)^s`；最後一層（`s = N_rem`，即 `j = N`）直接設為 `B_eff`
+  5. `Budget_j = C_theo(s) − (C_now + Σ_{k=m+1}^{j−1} E_k)`，其中 `E_k = Q_k × P_k × (1 + 0.5y)`
   6. `Q_j = max(0, ⌊Budget_j / (P_j × (1 + y))⌋)`（`Q_j = 0` 的層照常輸出）
-  7. `cum_invest = round_price(C_now + Σ_{k≤j} E_k)`
+  7. `cum_invest = round_price(C_now + Σ_{k=m+1}^{j} E_k)`
   8. `TP_j = round_price(P_j × (1 + z))`、`breached = (current_price ≤ P_j)`（未提供 `current_price` 時為 `null`）
   9. `reverse_sell`（**各層維持以當下 `base_profit_pool` 獨立試算，不跨層累計**）：
      - `sell_trigger_price = TP_j`、`sell_trail_pct = round_ratio(y)`
@@ -163,7 +164,7 @@
   - `uv run mypy app tests`
   - `uv run pytest --cov=app -v`（全部 mock、不連網，branch coverage 門檻 `≥ 85%`）
   - `uv run pip-audit --strict`
-- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（`CAL-01～08`）、行情快取／過期資料行為、Holdings CRUD 與結算、追蹤緩衝 `y` 捨入及累計底倉獲利池規則。
+- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（`CAL-01～08`）、行情快取／過期資料行為、Holdings CRUD 與結算、追蹤緩衝 `y` 捨入、累計底倉獲利池及實戰固定錨點／絕對刻度網格規則。
 
 ---
 
@@ -179,3 +180,9 @@
     2. 已成交 `grid` 持股依 `TP` 由低到高遞進累計底倉獲利池，每層留股後立即扣除 `retain_shares × TP_est` 再傳給下一層。
     3. `future_grid` 的 `reverse_sell` 維持以當下 `base_profit_pool` 獨立試算（因開盤前無法預知當日回檔深度）。
     4. `proj_base_pool` 統一輸出「留股後結餘池」。
+- **2026-12-09 實戰模式未來加碼網格改採固定錨點與絕對層數刻度**：
+  - **背景**：先前實戰模式以既有持股最低成交價 `min(price)` 作為浮動錨點，會因盤中滑價、跳空低開、部分停利或少賣留股併入底倉導致加權成本變動，使整個未來網格座標系漂移。
+  - **決定**：
+    1. **固定錨點**：所有網格線永遠以初始建倉基準價 `initial_price` 為錨點（`P_anchor = initial_price`），建立時間不變的固定價格座標系，不隨成交價、停利結算或留股加權成本移動。
+    2. **嚴格依序固定刻度**：實戰模式已持有 `m` 筆網格時，未來剩餘 `N_rem = N − m` 層直接對應絕對層數 `j = m + 1…N`，以 `P_j = round_price(initial_price × (1 − x)^j)` 計算，並以剩餘步序 `s = 1…N_rem` 幾何分配剩餘預算。
+    3. **不防範重複或密集掛單**：不針對跳空低開、滑價或部分停利額外過濾價位或避免與既有成交價重疊／高於既有成交價，盤中雜訊交由追蹤限價單（Trail Limit）處理。
