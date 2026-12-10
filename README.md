@@ -7,15 +7,12 @@
 ## 規格與文件
 
 - **現行後端規格（Living Spec）**：[docs/backend-spec.md](docs/backend-spec.md)（完整策略公式、捨入規則、API 契約與設計決策紀錄，隨程式碼同步維護）
-- **原始啟動規格（唯讀歷史紀錄）**：[docs/archive/backend_prompt.md](docs/archive/backend_prompt.md)（保留專案最初的起始 prompt，不再更新）
 
 ## 專案架構
 
 ```text
 docs/
-├── backend-spec.md      # 現行後端規格與設計決策紀錄（Single Source of Truth）
-└── archive/
-    └── backend_prompt.md # 專案初始啟動規格 prompt（唯讀歷史歸檔）
+└── backend-spec.md      # 現行後端規格與設計決策紀錄（Single Source of Truth）
 backend/
 ├── app/
 │   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR、VAG Grid 與結算運算）
@@ -100,7 +97,7 @@ uv run pip-audit --strict
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算策略參數、儀表板、既有持股子母單與未來網格表 |
 | `GET` | `/api/v1/holdings` | 列出所有已儲存的股票代號 |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數與持股明細 |
-| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（無持股時依 `Q0` 自動建立底倉） |
+| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（無持股時依 `initial_base_shares` 自動建立底倉） |
 | `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定與持股 |
 | `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（重複 `base` 回 `409 BASE_LOT_EXISTS`） |
 | `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股 |

@@ -66,19 +66,23 @@ class YFinanceFetcher:
 
     def fetch_daily_bars(self, symbol: str) -> list[OHLCBar]:
         ticker = yf.Ticker(symbol)
-        df = ticker.history(period="2y", auto_adjust=True)
-        if df is None or df.empty:
+        history_df = ticker.history(period="2y", auto_adjust=True)
+        if history_df is None or history_df.empty:
             return []
 
         bars: list[OHLCBar] = []
-        for idx, row in df.iterrows():
+        for bar_index, row in history_df.iterrows():
             high = row.get("High")
             low = row.get("Low")
             close = row.get("Close")
             if pd.isna(high) or pd.isna(low) or pd.isna(close):
                 continue
 
-            bar_date = idx.date() if hasattr(idx, "date") else date.fromisoformat(str(idx)[:10])
+            bar_date = (
+                bar_index.date()
+                if hasattr(bar_index, "date")
+                else date.fromisoformat(str(bar_index)[:10])
+            )
             bars.append(
                 OHLCBar(
                     date=bar_date,
@@ -105,17 +109,17 @@ class MarketDataProvider:
         self._clock = clock
 
     def get_market_data(self, symbol: str, force_refresh: bool = False) -> MarketDataResult:
-        sym = validate_symbol(symbol)
+        normalized_symbol = validate_symbol(symbol)
         now = self._clock.now()
         latest_session = get_latest_closed_session(now)
-        cache_key = f"{sym}_{latest_session.isoformat()}"
+        cache_key = f"{normalized_symbol}_{latest_session.isoformat()}"
 
         if not force_refresh:
             cache_data = self._cache_store.read()
             cached = cache_data.get(cache_key)
             if isinstance(cached, dict):
                 return MarketDataResult(
-                    symbol=sym,
+                    symbol=normalized_symbol,
                     trading_date=date.fromisoformat(str(cached["trading_date"])),
                     close=to_decimal(cached["close"], "close"),
                     atr_14_pct=to_decimal(cached["atr_14_pct"], "atr_14_pct"),
@@ -124,18 +128,18 @@ class MarketDataProvider:
                     warnings=(),
                 )
 
-        raw_bars = self._fetcher.fetch_daily_bars(sym)
+        raw_bars = self._fetcher.fetch_daily_bars(normalized_symbol)
         if not raw_bars:
-            raise NotFoundError(f"查無代號 {sym} 的行情資料")
+            raise NotFoundError(f"查無代號 {normalized_symbol} 的行情資料")
 
         closed_bars = filter_closed_bars(raw_bars, latest_session)
         if len(closed_bars) < MIN_BARS_FOR_ATR50:
             raise ValidationError(
-                f"代號 {sym} 已收盤 K 棒僅 {len(closed_bars)} 根，少於 {MIN_BARS_FOR_ATR50} 根無法計算 ATR50"
+                f"代號 {normalized_symbol} 已收盤 K 棒僅 {len(closed_bars)} 根，少於 {MIN_BARS_FOR_ATR50} 根無法計算 ATR50"
             )
 
-        atr14 = compute_wilder_atr(closed_bars, 14)
-        atr50 = compute_wilder_atr(closed_bars, 50)
+        atr_14 = compute_wilder_atr(closed_bars, 14)
+        atr_50 = compute_wilder_atr(closed_bars, 50)
         actual_date = closed_bars[-1].date
         latest_close = round_price(closed_bars[-1].close)
 
@@ -154,8 +158,8 @@ class MarketDataProvider:
             entry: dict[str, Any] = {
                 "trading_date": actual_date.isoformat(),
                 "close": fmt_price(latest_close),
-                "atr_14_pct": fmt_ratio(atr14.atr_pct_rounded),
-                "atr_50_pct": fmt_ratio(atr50.atr_pct_rounded),
+                "atr_14_pct": fmt_ratio(atr_14.atr_pct_rounded),
+                "atr_50_pct": fmt_ratio(atr_50.atr_pct_rounded),
                 "fetched_at": now.isoformat(),
             }
 
@@ -165,11 +169,11 @@ class MarketDataProvider:
             self._cache_store.update(_write_cache)
 
         return MarketDataResult(
-            symbol=sym,
+            symbol=normalized_symbol,
             trading_date=actual_date,
             close=latest_close,
-            atr_14_pct=atr14.atr_pct_rounded,
-            atr_50_pct=atr50.atr_pct_rounded,
+            atr_14_pct=atr_14.atr_pct_rounded,
+            atr_50_pct=atr_50.atr_pct_rounded,
             cache_hit=False,
             warnings=warnings,
         )

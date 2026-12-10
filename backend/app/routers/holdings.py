@@ -47,22 +47,26 @@ def upsert_holding(
     payload: UpsertHoldingRequest,
     repo: HoldingsRepository = Depends(get_holdings_repo),
 ) -> HoldingResponse:
-    fields = payload.model_fields_set
+    provided_fields = payload.model_fields_set
     holding = repo.upsert_params(
         symbol,
-        B=payload.B,
+        budget=payload.budget,
         initial_price=payload.initial_price,
-        P0=payload.P0,
-        a=payload.a,
-        b=payload.b,
-        c=payload.c,
-        K=payload.K,
-        realized_profit=payload.realized_profit if "realized_profit" in fields else UNSET,
-        base_profit_pool=payload.base_profit_pool if "base_profit_pool" in fields else UNSET,
-        atr_14_pct=payload.atr_14_pct if "atr_14_pct" in fields else UNSET,
-        atr_50_pct=payload.atr_50_pct if "atr_50_pct" in fields else UNSET,
-        atr_source=payload.atr_source if "atr_source" in fields else UNSET,
-        atr_date=payload.atr_date if "atr_date" in fields else UNSET,
+        base_ratio=payload.base_ratio,
+        grid_step_atr_mult=payload.grid_step_atr_mult,
+        trail_buffer_atr_mult=payload.trail_buffer_atr_mult,
+        take_profit_atr_mult=payload.take_profit_atr_mult,
+        max_depth_atr_mult=payload.max_depth_atr_mult,
+        realized_profit=(
+            payload.realized_profit if "realized_profit" in provided_fields else UNSET
+        ),
+        base_profit_pool=(
+            payload.base_profit_pool if "base_profit_pool" in provided_fields else UNSET
+        ),
+        atr_14_pct=payload.atr_14_pct if "atr_14_pct" in provided_fields else UNSET,
+        atr_50_pct=payload.atr_50_pct if "atr_50_pct" in provided_fields else UNSET,
+        atr_source=payload.atr_source if "atr_source" in provided_fields else UNSET,
+        atr_date=payload.atr_date if "atr_date" in provided_fields else UNSET,
     )
     return _to_holding_response(holding)
 
@@ -72,9 +76,9 @@ def delete_holding(
     symbol: str,
     repo: HoldingsRepository = Depends(get_holdings_repo),
 ) -> DeleteHoldingResponse:
-    sym = symbol.upper()
-    repo.delete_symbol(sym)
-    return DeleteHoldingResponse(deleted=True, symbol=sym)
+    normalized_symbol = symbol.upper()
+    repo.delete_symbol(normalized_symbol)
+    return DeleteHoldingResponse(deleted=True, symbol=normalized_symbol)
 
 
 @router.post("/{symbol}/lots", response_model=AddLotResponse)
