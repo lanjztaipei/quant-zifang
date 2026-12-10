@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -15,7 +16,13 @@ _REPO_ROOT = _BACKEND_DIR.parent
 _DEFAULT_ENV_FILES: Final[tuple[Path, Path]] = (_REPO_ROOT / ".env", _BACKEND_DIR / ".env")
 
 EnvName = Literal["dev", "prod"]
+AppMode = Literal["demo", "self_hosted"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+DEFAULT_DATABASE_URL: Final[str] = (
+    "postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang"
+)
+_COOKIE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "http://localhost:3000",
@@ -48,6 +55,34 @@ def _validate_origin(origin: str) -> str:
     return origin
 
 
+def _normalize_postgres_url(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("DATABASE_URL must be a string")
+    raw = value.strip()
+    if not raw:
+        raise ValueError("DATABASE_URL must not be empty")
+
+    if raw.startswith("postgres://"):
+        raw = "postgresql+psycopg://" + raw.removeprefix("postgres://")
+    elif raw.startswith("postgresql://"):
+        raw = "postgresql+psycopg://" + raw.removeprefix("postgresql://")
+    elif not raw.startswith("postgresql+psycopg://"):
+        raise ValueError(
+            "DATABASE_URL must use a PostgreSQL scheme "
+            "('postgresql://', 'postgres://', or 'postgresql+psycopg://')"
+        )
+
+    parsed = urlsplit(raw)
+    query_params = parse_qs(parsed.query)
+    has_socket_host = bool(query_params.get("host") and query_params["host"][0].strip())
+    db_name = parsed.path.lstrip("/")
+    if not db_name:
+        raise ValueError("DATABASE_URL must specify a database name")
+    if parsed.hostname is None and not has_socket_host:
+        raise ValueError("DATABASE_URL must specify a host or Unix socket 'host' query parameter")
+    return raw
+
+
 class Settings(BaseSettings):
     """Validated runtime settings for Quant Zifang backend."""
 
@@ -63,6 +98,10 @@ class Settings(BaseSettings):
         default="dev",
         validation_alias=AliasChoices("ENV", "ZIFANG_ENV"),
     )
+    app_mode: AppMode = Field(
+        default="self_hosted",
+        validation_alias=AliasChoices("APP_MODE", "ZIFANG_APP_MODE"),
+    )
     log_level: LogLevel = Field(
         default="INFO",
         validation_alias=AliasChoices("LOG_LEVEL", "ZIFANG_LOG_LEVEL"),
@@ -71,17 +110,70 @@ class Settings(BaseSettings):
         default=Path("data"),
         validation_alias=AliasChoices("DATA_DIR", "ZIFANG_DATA_DIR"),
     )
+    database_url: str = Field(
+        default=DEFAULT_DATABASE_URL,
+        validation_alias=AliasChoices("DATABASE_URL", "ZIFANG_DATABASE_URL"),
+    )
+    db_pool_size: int = Field(
+        default=5,
+        ge=1,
+        le=100,
+        validation_alias=AliasChoices("DB_POOL_SIZE", "ZIFANG_DB_POOL_SIZE"),
+    )
+    db_max_overflow: int = Field(
+        default=10,
+        ge=0,
+        le=100,
+        validation_alias=AliasChoices("DB_MAX_OVERFLOW", "ZIFANG_DB_MAX_OVERFLOW"),
+    )
+    db_pool_timeout: int = Field(
+        default=30,
+        ge=1,
+        le=300,
+        validation_alias=AliasChoices("DB_POOL_TIMEOUT", "ZIFANG_DB_POOL_TIMEOUT"),
+    )
+    db_echo: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("DB_ECHO", "ZIFANG_DB_ECHO"),
+    )
+    demo_session_ttl_hours: int = Field(
+        default=24,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices("DEMO_SESSION_TTL_HOURS", "ZIFANG_DEMO_SESSION_TTL_HOURS"),
+    )
+    demo_cookie_name: str = Field(
+        default="zifang_demo_session",
+        validation_alias=AliasChoices("DEMO_COOKIE_NAME", "ZIFANG_DEMO_COOKIE_NAME"),
+    )
     cors_origins: Annotated[tuple[str, ...], NoDecode] = Field(
         default=DEFAULT_CORS_ORIGINS,
         validation_alias=AliasChoices("CORS_ORIGINS", "ZIFANG_CORS_ORIGINS"),
     )
 
-    @field_validator("env", mode="before")
+    @field_validator("env", "app_mode", mode="before")
     @classmethod
-    def _normalize_env(cls, value: Any) -> Any:
+    def _normalize_lowercase_literal(cls, value: Any) -> Any:
         if isinstance(value, str):
             return value.strip().lower()
         return value
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _validate_database_url(cls, value: Any) -> str:
+        return _normalize_postgres_url(value)
+
+    @field_validator("demo_cookie_name", mode="before")
+    @classmethod
+    def _validate_demo_cookie_name(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("DEMO_COOKIE_NAME must be a string")
+        stripped = value.strip()
+        if not _COOKIE_NAME_RE.match(stripped):
+            raise ValueError(
+                "DEMO_COOKIE_NAME must be 1-64 characters of letters, digits, '_' or '-'"
+            )
+        return stripped
 
     @field_validator("log_level", mode="before")
     @classmethod

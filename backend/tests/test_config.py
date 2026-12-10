@@ -7,15 +7,31 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.config import DEFAULT_CORS_ORIGINS, Settings
+from app.config import DEFAULT_CORS_ORIGINS, DEFAULT_DATABASE_URL, Settings
 
 _SETTINGS_ENV_KEYS = (
     "ENV",
     "ZIFANG_ENV",
+    "APP_MODE",
+    "ZIFANG_APP_MODE",
     "LOG_LEVEL",
     "ZIFANG_LOG_LEVEL",
     "DATA_DIR",
     "ZIFANG_DATA_DIR",
+    "DATABASE_URL",
+    "ZIFANG_DATABASE_URL",
+    "DB_POOL_SIZE",
+    "ZIFANG_DB_POOL_SIZE",
+    "DB_MAX_OVERFLOW",
+    "ZIFANG_DB_MAX_OVERFLOW",
+    "DB_POOL_TIMEOUT",
+    "ZIFANG_DB_POOL_TIMEOUT",
+    "DB_ECHO",
+    "ZIFANG_DB_ECHO",
+    "DEMO_SESSION_TTL_HOURS",
+    "ZIFANG_DEMO_SESSION_TTL_HOURS",
+    "DEMO_COOKIE_NAME",
+    "ZIFANG_DEMO_COOKIE_NAME",
     "CORS_ORIGINS",
     "ZIFANG_CORS_ORIGINS",
 )
@@ -30,8 +46,16 @@ def clean_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_settings_defaults_without_env_file(clean_settings_env: None) -> None:
     cfg = Settings.from_env(env_file=None)
     assert cfg.env == "dev"
+    assert cfg.app_mode == "self_hosted"
     assert cfg.log_level == "INFO"
     assert cfg.data_dir == Path("data")
+    assert cfg.database_url == DEFAULT_DATABASE_URL
+    assert cfg.db_pool_size == 5
+    assert cfg.db_max_overflow == 10
+    assert cfg.db_pool_timeout == 30
+    assert cfg.db_echo is False
+    assert cfg.demo_session_ttl_hours == 24
+    assert cfg.demo_cookie_name == "zifang_demo_session"
     assert cfg.cors_origins == DEFAULT_CORS_ORIGINS
 
 
@@ -100,8 +124,19 @@ def test_settings_is_immutable(clean_settings_env: None) -> None:
     [
         ("ENV", "staging"),
         ("ENV", ""),
+        ("APP_MODE", "cloud"),
+        ("APP_MODE", ""),
         ("LOG_LEVEL", "VERBOSE"),
         ("DATA_DIR", "   "),
+        ("DATABASE_URL", ""),
+        ("DATABASE_URL", "sqlite:///local.db"),
+        ("DATABASE_URL", "mysql://user:pass@localhost/db"),
+        ("DATABASE_URL", "postgresql://user:pass@localhost/"),
+        ("DATABASE_URL", "postgresql://user:pass@/quant_zifang"),
+        ("DB_POOL_SIZE", "0"),
+        ("DB_MAX_OVERFLOW", "-1"),
+        ("DEMO_SESSION_TTL_HOURS", "0"),
+        ("DEMO_COOKIE_NAME", "bad cookie!"),
         ("CORS_ORIGINS", ""),
         ("CORS_ORIGINS", "*"),
         ("CORS_ORIGINS", "http://localhost:5173,*"),
@@ -126,6 +161,29 @@ def test_settings_rejects_invalid_env_values(
         Settings.from_env(env_file=None)
 
 
+def test_settings_database_url_normalization_and_cloud_sql_socket(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_settings_env: None,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@db.internal:5432/zifang")
+    cfg = Settings.from_env(env_file=None)
+    assert cfg.database_url == "postgresql+psycopg://user:pass@db.internal:5432/zifang"
+
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@db.internal/zifang")
+    cfg_pg = Settings.from_env(env_file=None)
+    assert cfg_pg.database_url == "postgresql+psycopg://user:pass@db.internal/zifang"
+
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://user:pass@/zifang?host=/cloudsql/proj:us-central1:inst",
+    )
+    cfg_socket = Settings.from_env(env_file=None)
+    assert (
+        cfg_socket.database_url
+        == "postgresql+psycopg://user:pass@/zifang?host=/cloudsql/proj:us-central1:inst"
+    )
+
+
 def test_settings_rejects_invalid_direct_types(clean_settings_env: None) -> None:
     with pytest.raises(ValidationError):
         Settings(env="dev", log_level="INFO", data_dir=Path("data"), cors_origins=123)  # type: ignore[arg-type]
@@ -133,3 +191,7 @@ def test_settings_rejects_invalid_direct_types(clean_settings_env: None) -> None
         Settings(env="dev", log_level="INFO", data_dir=Path("data"), cors_origins=[123])  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         Settings(env="dev", log_level="INFO", data_dir=Path("data"), cors_origins=())
+    with pytest.raises(ValidationError):
+        Settings(database_url=123)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Settings(demo_cookie_name=123)  # type: ignore[arg-type]
