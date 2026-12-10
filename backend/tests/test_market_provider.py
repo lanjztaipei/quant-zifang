@@ -66,6 +66,36 @@ def test_market_cache_miss_then_hit_and_force_refresh(tmp_path: Path, make_clien
     assert fetcher.call_count["AAPL"] == 2
 
 
+def test_market_rollover_at_2000_et_maintenance_window(tmp_path: Path, make_client) -> None:
+    fetcher = FakeMarketDataFetcher({"AAPL": ATR_B_RAW_BARS})
+
+    # During after-hours (16:15 ET, old cutoff) -> 2026-11-23 is still excluded
+    client_after_hours = make_client(
+        clock=FixedClock(datetime(2026, 11, 23, 16, 15, tzinfo=ET)),
+        fetcher=fetcher,
+    )
+    resp_ah = client_after_hours.get("/api/v1/market/AAPL")
+    assert resp_ah.status_code == 200
+    assert resp_ah.json()["trading_date"] == "2026-11-20"
+    assert resp_ah.json()["close"] == "115.82"
+
+    # At 20:00 ET (start of 20:00-21:00 ET maintenance break) -> rolls over to 2026-11-23
+    client_maint = make_client(
+        clock=FixedClock(datetime(2026, 11, 23, 20, 0, tzinfo=ET)),
+        fetcher=fetcher,
+    )
+    resp_maint = client_maint.get("/api/v1/market/AAPL")
+    assert resp_maint.status_code == 200
+    body_maint = resp_maint.json()
+    assert body_maint["trading_date"] == "2026-11-23"
+    assert body_maint["close"] == "120.82"
+    assert body_maint["cache_hit"] is False
+    assert body_maint["warnings"] == []
+
+    cache_content = json.loads((tmp_path / "atr_cache.json").read_text(encoding="utf-8"))
+    assert "AAPL_2026-11-23" in cache_content
+
+
 def test_market_stale_data_returns_warning_and_does_not_write_cache(
     tmp_path: Path, make_client
 ) -> None:
