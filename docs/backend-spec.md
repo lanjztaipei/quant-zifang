@@ -2,7 +2,7 @@
 
 > *The strategist in the command tent. A modular decision-support system for daily order planning. (For fully automated execution, see `quant-hanxin`)*
 >
-> **文件定位**：本文件為 `quant-zifang` 後端系統的**現行活規格（Single Source of Truth）**，隨策略公式與 API 變更同步維護。專案建立時的原始啟動 prompt 歷史紀錄保留於 [docs/archive/backend_prompt.md](archive/backend_prompt.md)（唯讀歸檔）。
+> **文件定位**：本文件為 `quant-zifang` 後端系統的**現行活規格（Single Source of Truth）**，隨策略公式與 API 變更同步維護。
 
 ---
 
@@ -13,9 +13,9 @@
 - **數值運算**：一律使用 `Decimal`（`getcontext().prec = 40`、`DefaultContext.prec = 40`），禁止以 `float` 進行金融計算；外部浮點數（如 yfinance K 棒）皆透過 `Decimal(str(val))` 轉換並驗證為有限數值。
 - **捨入規則**：一律採用銀行家捨入（`ROUND_HALF_EVEN`），僅在公式明確標示捨入處與 API 輸出時捨入，其餘中間計算保留 40 位全精度：
   - **價格與金額（`round_price`）**：小數第 2 位（`0.01`）。
-  - **追蹤緩衝 `y`（`round_trail_pct`）**：百分比小數第 2 位，即小數第 4 位（`0.0001`，因券商追蹤掛單僅能輸入至百分比兩位小數）；**計算後立即捨入，後續所有用到 `y` 的公式均使用捨入後的值**；API 輸出仍以 6 位小數字串格式呈現（如 `"0.008500"`）以與其他比例欄位一致。
+  - **追蹤緩衝 `trail_buffer_pct`（`round_trail_pct`）**：百分比小數第 2 位，即小數第 4 位（`0.0001`，因券商追蹤掛單僅能輸入至百分比兩位小數）；**計算後立即捨入，後續所有用到 `trail_buffer_pct` 的公式均使用捨入後的值**；API 輸出仍以 6 位小數字串格式呈現（如 `"0.008500"`）以與其他比例欄位一致。
   - **其餘比例（`round_ratio`）**：小數第 6 位（`0.000001`）。
-- **股數取整（`floor_int`）**：所有無條件捨去（含 `⌊K/a⌋`、`Q0`、`Q_j`、`retain_shares`）皆先以 `ROUND_HALF_EVEN` 量化至小數第 10 位（`0.0000000001`），再向下取整（`ROUND_FLOOR`）。
+- **股數取整（`floor_int`）**：所有無條件捨去（含 `⌊max_depth_atr_mult / grid_step_atr_mult⌋`、`initial_base_shares`、`buy_shares`、`retain_shares`）皆先以 `ROUND_HALF_EVEN` 量化至小數第 10 位（`0.0000000001`），再向下取整（`ROUND_FLOOR`）。
 - **API 數值格式**：所有 `Decimal` 欄位一律輸出為字串，避免 JSON 浮點誤差。
 - **統一錯誤格式**：HTTP 錯誤回應皆為 `{"code": "...", "message": "..."}`：
   - `422`：`VALIDATION_ERROR`
@@ -44,10 +44,10 @@
    - `filter_closed_bars(bars, latest_session)` 僅保留日期 ≤ 最新已收盤交易日的 K 棒（剔除盤中未收盤 K 棒）。
    - 查無資料回 `404 NOT_FOUND`；過濾後 K 棒少於 `51` 根回 `422 VALIDATION_ERROR`。
    - 若最後一根 K 棒日期落後於預期的最新已收盤交易日（資料延遲或停牌），仍照常回傳實際資料日期並附上 `STALE_MARKET_DATA` 警示，且**不寫入快取**。
-4. **Wilder ATR 計算（`compute_wilder_atr(bars, n)`）**：
-   - 接收至少 `n + 1` 根已收盤 K 棒，分別計算 `n = 14` 與 `n = 50` 的 Wilder ATR 與 ATR%。
-   - `TR = max(H − L, |H − 前收|, |L − 前收|)`（自第 2 根起共 `len(bars) − 1` 筆）。
-   - 首值（第 `n + 1` 根）為前 `n` 個 TR 之簡單平均；後續 `ATR_t = (ATR_{t−1} × (n − 1) + TR_t) / n`。
+4. **Wilder ATR 計算（`compute_wilder_atr(bars, period)`）**：
+   - 接收至少 `period + 1` 根已收盤 K 棒，分別計算 `period = 14` 與 `period = 50` 的 Wilder ATR 與 ATR%。
+   - `true_range = max(high − low, |high − previous_close|, |low − previous_close|)`（自第 2 根起共 `len(bars) − 1` 筆）。
+   - 首值（第 `period + 1` 根）為前 `period` 個 `true_range` 之簡單平均；後續 `ATR_t = (ATR_{t−1} × (period − 1) + true_range_t) / period`。
    - `ATR% = 最新 ATR / 最新收盤價`（API 輸出與快取儲存以 `ROUND_HALF_EVEN` 取至小數第 6 位）。
 
 ---
@@ -56,87 +56,112 @@
 
 ### 3.1 輸入與驗證
 
-- **輸入欄位**：`symbol`、`B`、`initial_price`、`P0`（預設 `0.30`）、`a`（預設 `0.6`）、`b`（預設 `0.1`）、`c`（預設 `0.5`）、`K`（預設 `6`）、`realized_profit`（預設 `0`）、`base_profit_pool`（預設 `0`）、`atr_14_pct`、`atr_50_pct`、`holdings`（預設空）、`current_price`（選填）。
-- `initial_price` 與 `P0` 皆為必填；`initial_price` 在新建倉與實戰模式下皆作為所有網格線的固定錨點基準價（`P_anchor`），`P0` 在新建倉用於計算初始底倉股數，在實戰模式作為網格停利獲利撥入底倉獲利池的比例。
+- **輸入欄位**：
+  - `symbol`：股票代號
+  - `budget`：基礎投入總預算
+  - `initial_price`：初始建倉基準價（同時作為固定網格錨點 `anchor_price`）
+  - `base_ratio`（預設 `0.30`）：底倉比例（新建倉用於計算初始底倉預算占比；實戰模式作為網格停利獲利撥入底倉獲利池的比例）
+  - `grid_step_atr_mult`（預設 `0.6`）：單層網格間距 ATR 倍數
+  - `trail_buffer_atr_mult`（預設 `0.1`）：追蹤緩衝 ATR 倍數
+  - `take_profit_atr_mult`（預設 `0.5`）：單層停利間距 ATR 倍數
+  - `max_depth_atr_mult`（預設 `6`）：最大覆蓋深度 ATR 倍數
+  - `realized_profit`（預設 `0`）：累計已實現獲利
+  - `base_profit_pool`（預設 `0`）：底倉獲利池餘額
+  - `atr_14_pct`、`atr_50_pct`：14 日與 50 日 ATR 百分比
+  - `holdings`（預設空）：已成交持股明細
+  - `current_price`（選填）：目前市價
+- `initial_price` 與 `base_ratio` 皆為必填；`initial_price` 在新建倉與實戰模式下皆作為所有網格線的固定錨點基準價（`anchor_price`）。
 - **驗證條件（不通過回 `422 VALIDATION_ERROR`）**：
   - `symbol` 轉大寫後須符合 `^[A-Z0-9.\-]{1,10}$`
-  - `B > 0`、`initial_price > 0`、`0 < P0 ≤ 1`
-  - `a > 0`、`b ≥ 0`、`c > 0`、`K > 0`
+  - `budget > 0`、`initial_price > 0`、`0 < base_ratio ≤ 1`
+  - `grid_step_atr_mult > 0`、`trail_buffer_atr_mult ≥ 0`、`take_profit_atr_mult > 0`、`max_depth_atr_mult > 0`
   - `realized_profit ≥ 0`、`base_profit_pool ≥ 0`
-  - `0 < atr_14_pct < 1`、`0 < atr_50_pct < 1`、`x < 1`、`⌊K/a⌋ ≤ 100`
+  - `0 < atr_14_pct < 1`、`0 < atr_50_pct < 1`、`grid_step_pct < 1`、`⌊max_depth_atr_mult / grid_step_atr_mult⌋ ≤ 100`
   - `current_price` 若提供必須 `> 0`
   - 每筆 lot：`type` 僅能為 `base`（最多 1 筆）或 `grid`、`price > 0`、`shares` 為 `≥ 1` 的整數
 
-### 3.2 核心衍生參數
+### 3.2 核心衍生參數（`params_summary`）
 
-- `B_eff = B + realized_profit`
-- `ATR_eff = max(atr_50_pct, atr_14_pct)`
-- `x = a × ATR_eff`（單層網格間距）
-- `y = round_trail_pct(b × atr_14_pct)`（追蹤緩衝，取至小數第 4 位即百分比第 2 位；後續所有公式皆使用此捨入值）
-- `z = c × atr_14_pct`（單層停利間距）
-- `N = max(1, ⌊K/a⌋)`（總網格層數）
-- `max_safe_drop = round_ratio(1 − (1 − x)^N)`
+- `effective_budget = budget + realized_profit`
+- `effective_atr_pct = max(atr_50_pct, atr_14_pct)`
+- `grid_step_pct = grid_step_atr_mult × effective_atr_pct`（單層網格間距比例）
+- `trail_buffer_pct = round_trail_pct(trail_buffer_atr_mult × atr_14_pct)`（追蹤緩衝比例，取至小數第 4 位即百分比第 2 位；後續所有公式皆使用此捨入值）
+- `take_profit_pct = take_profit_atr_mult × atr_14_pct`（單層停利間距比例）
+- `total_grid_levels = max(1, ⌊max_depth_atr_mult / grid_step_atr_mult⌋)`（總網格層數）
+- `remaining_grid_levels = total_grid_levels − filled_grid_count`（剩餘可用網格層數）
+- `max_safe_drop_pct = round_ratio(1 − (1 − grid_step_pct)^total_grid_levels)`（滿倉最大安全覆蓋跌幅比例）
 
 ### 3.3 模式與錨點
 
-- **固定錨點原則**：只要存在持股部位，所有網格線永遠以初始建倉基準價 `initial_price` 為固定錨點（`P_anchor = initial_price`），建立時間不變的固定價格座標系，不隨已成交價格、停利結算或留股加權成本而移動。
+- **固定錨點原則**：只要存在持股部位，所有網格線永遠以初始建倉基準價 `initial_price` 為固定錨點（`anchor_price = initial_price`），建立時間不變的固定價格座標系，不隨已成交價格、停利結算或留股加權成本而移動。
 - **新建倉模式（`mode = "new"`，`holdings` 為空）**：
-  - `Q0 = ⌊B_eff × P0 / initial_price⌋`、`C_now = Q0 × initial_price`、`P_anchor = initial_price`（`Q0 = 0` 時為 `null`）、`m = 0`。
-  - `Q0 > 0` 時，回傳一筆建議底倉（`type = "base"`、`id = null`、`price = initial_price`、`shares = Q0`）；`Q0 = 0` 時 `holdings = []`。
+  - `initial_base_shares = ⌊effective_budget × base_ratio / initial_price⌋`
+  - `invested_capital = initial_base_shares × initial_price`
+  - `anchor_price = initial_price`（`initial_base_shares = 0` 時為 `null`）
+  - `filled_grid_count = 0`
+  - `initial_base_shares > 0` 時，回傳一筆建議底倉（`type = "base"`、`id = null`、`price = initial_price`、`shares = initial_base_shares`）；`initial_base_shares = 0` 時 `holdings = []`。
 - **實戰模式（`mode = "rebalance"`，`holdings` 不為空）**：
-  - `C_now = Σ(price × shares)`、`P_anchor = initial_price`、`m = type 為 "grid" 的筆數`。
+  - `invested_capital = Σ(price × shares)`
+  - `anchor_price = initial_price`
+  - `filled_grid_count = type 為 "grid" 的筆數`
+- **儀表板指標（`dashboard`）**：
+  - `total_shares`、`base_shares`、`grid_shares`、`average_cost = round_price(invested_capital / total_shares)`（無持股時為 `null`）
+  - `budget`、`realized_profit`、`effective_budget`、`base_profit_pool`、`invested_capital`、`remaining_cash = round_price(effective_budget − invested_capital)`
+  - `utilization_pct = round_ratio(invested_capital / effective_budget)`
+  - `remaining_coverage_pct = round_ratio(1 − (1 − grid_step_pct)^remaining_grid_levels)`（`remaining_grid_levels ≤ 0` 時為 `"0.000000"`）
+  - `anchor_price`、`warnings`
 
-### 3.4 已成交持股明細與停利子母單
+### 3.4 已成交持股明細與停利子母單（`holdings`）
 
 - **`type = "base"`（底倉不掛停利單）**：
-  - `tp = null`、`tp_trail_pct = null`、`tp_reached = null`、`expected_profit = null`、`proj_base_pool = null`、`retain_shares = 0`、`sell_shares = 0`、`reverse_buy = null`。
-- **`type = "grid"`（依 `TP` 由低到高遞進累計底倉獲利池）**：
-  - 內部先對所有 `grid` 持股計算 `TP = round_price(price × (1 + z))`，並依 `(TP, 原輸入索引)` 升冪排序逐層試算（低價網格先賣出、獲利依序進入底倉獲利池；API 回傳的 `holdings` 列表仍**保留原輸入順序**）。
+  - `take_profit_price = null`、`take_profit_trail_pct = null`、`take_profit_reached = null`、`expected_profit = null`、`projected_base_pool = null`、`retain_shares = 0`、`sell_shares = 0`、`reverse_buy = null`。
+- **`type = "grid"`（依 `take_profit_price` 由低到高遞進累計底倉獲利池）**：
+  - 內部先對所有 `grid` 持股計算 `take_profit_price = round_price(price × (1 + take_profit_pct))`，並依 `(take_profit_price, 原輸入索引)` 升冪排序逐層試算（低價網格先賣出、獲利依序進入底倉獲利池；API 回傳的 `holdings` 列表仍**保留原輸入順序**）。
   - 初始 `running_pool = base_profit_pool`，逐筆計算：
-    1. `tp_trail_pct = round_ratio(y)`、`tp_reached = (current_price ≥ TP)`（未提供 `current_price` 時為 `null`）。
-    2. 保守估算賣價（期望中值）：`TP_est = TP × (1 − 0.5y)`（保留全精度）。
-    3. 預估獲利：`ΔΠ_lot = Q × (TP_est − price)`；可用底倉池：`Pool_avail = running_pool + ΔΠ_lot × P0`。
-    4. 留股與賣股：`retain_shares = min(Q, max(0, ⌊Pool_avail / TP_est⌋))`（`TP_est > 0` 時）、`sell_shares = Q − retain_shares`。
-    5. 留股後結餘池：`running_pool = Pool_avail − retain_shares × TP_est`（傳遞給下一筆較高 `TP` 的 `grid` lot）。
-    6. API 輸出：`expected_profit = round_price(ΔΠ_lot)`、`proj_base_pool = round_price(running_pool)`（**留股後結餘池**）。
+    1. `take_profit_trail_pct = round_ratio(trail_buffer_pct)`、`take_profit_reached = (current_price ≥ take_profit_price)`（未提供 `current_price` 時為 `null`）。
+    2. 保守估算賣價（期望中值）：`estimated_exit_price = take_profit_price × (1 − 0.5 × trail_buffer_pct)`（保留全精度）。
+    3. 預估獲利：`expected_profit = shares × (estimated_exit_price − price)`；可用底倉池：`available_base_pool = running_pool + expected_profit × base_ratio`。
+    4. 留股與賣股：`retain_shares = min(shares, max(0, ⌊available_base_pool / estimated_exit_price⌋))`（`estimated_exit_price > 0` 時）、`sell_shares = shares − retain_shares`。
+    5. 留股後結餘池：`running_pool = available_base_pool − retain_shares × estimated_exit_price`（傳遞給下一筆較高 `take_profit_price` 的 `grid` lot）。
+    6. API 輸出：`expected_profit = round_price(expected_profit)`、`projected_base_pool = round_price(running_pool)`（**留股後結餘池**）。
   - 反向回補買入子單 `reverse_buy`：
-    - `buy_trigger_price = round_price(TP × (1 − x))`
-    - `buy_trail_pct = round_ratio(y)`
-    - `buy_max_price = round_price(buy_trigger_price × (1 + y))`（最高買入價／止損價）
-    - `buy_stop_limit_price = round_price(buy_max_price × (1 + y))`（止損限價）
+    - `buy_trigger_price = round_price(take_profit_price × (1 − grid_step_pct))`
+    - `buy_trail_pct = round_ratio(trail_buffer_pct)`
+    - `buy_max_price = round_price(buy_trigger_price × (1 + trail_buffer_pct))`（最高買入價／止損價）
+    - `buy_stop_limit_price = round_price(buy_max_price × (1 + trail_buffer_pct))`（止損限價）
     - `shares = sell_shares`
 
-### 3.5 邊界條件與未來加碼網格（固定刻度 `j = m + 1…N`）
+### 3.5 邊界條件與未來加碼網格（`future_grid`，固定刻度 `level = filled_grid_count + 1…total_grid_levels`）
 
-- `N_rem = N − m`，依序檢查以下條件並加入警示：
-  1. `C_now ≤ 0` → `NO_POSITION`
-  2. `C_now ≥ B_eff` → `BUDGET_EXHAUSTED`
-  3. `N_rem ≤ 0` → `GRID_FULL`
-- 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生剩餘 `s = 1…N_rem` 步，對應固定座標系的絕對網格層數 `j = m + s`（即第 `m + 1` 層至第 `N` 層；新建倉 `m = 0` 時為 `1…N`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
-  1. `r_new = (B_eff / C_now)^(1 / N_rem) − 1`
-  2. `P_j = round_price(P_anchor × (1 − x)^j)`（後續計算一律採用捨入後的 `P_j`）
-  3. `buy_trail_pct = round_ratio(y)`、`P_j_max = round_price(P_j × (1 + y))`（最高買入價／止損價）、`P_j_stop_limit = round_price(P_j_max × (1 + y))`（止損限價）
-  4. `C_theo(s) = C_now × (1 + r_new)^s`；最後一層（`s = N_rem`，即 `j = N`）直接設為 `B_eff`
-  5. `Budget_j = C_theo(s) − (C_now + Σ_{k=m+1}^{j−1} E_k)`，其中 `E_k = Q_k × P_k × (1 + 0.5y)`
-  6. `Q_j = max(0, ⌊Budget_j / (P_j × (1 + y))⌋)`（`Q_j = 0` 的層照常輸出）
-  7. `cum_invest = round_price(C_now + Σ_{k=m+1}^{j} E_k)`
-  8. `TP_j = round_price(P_j × (1 + z))`、`breached = (current_price ≤ P_j)`（未提供 `current_price` 時為 `null`）
+- `remaining_grid_levels = total_grid_levels − filled_grid_count`，依序檢查以下條件並加入警示：
+  1. `invested_capital ≤ 0` → `NO_POSITION`
+  2. `invested_capital ≥ effective_budget` → `BUDGET_EXHAUSTED`
+  3. `remaining_grid_levels ≤ 0` → `GRID_FULL`
+- 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生剩餘 `step = 1…remaining_grid_levels` 步，對應固定座標系的絕對網格層數 `level = filled_grid_count + step`（即第 `filled_grid_count + 1` 層至第 `total_grid_levels` 層；新建倉 `filled_grid_count = 0` 時為 `1…total_grid_levels`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
+  1. `capital_growth_rate = (effective_budget / invested_capital)^(1 / remaining_grid_levels) − 1`
+  2. `buy_trigger_price = round_price(anchor_price × (1 − grid_step_pct)^level)`（後續計算一律採用捨入後的 `buy_trigger_price`）
+  3. `buy_trail_pct = round_ratio(trail_buffer_pct)`、`buy_max_price = round_price(buy_trigger_price × (1 + trail_buffer_pct))`（最高買入價／止損價）、`buy_stop_limit_price = round_price(buy_max_price × (1 + trail_buffer_pct))`（止損限價）
+  4. `target_cumulative_capital = invested_capital × (1 + capital_growth_rate)^step`；最後一層（`step = remaining_grid_levels`，即 `level = total_grid_levels`）直接設為 `effective_budget`
+  5. `level_budget = target_cumulative_capital − (invested_capital + cumulative_expected_cost)`，其中每層預估投入成本為 `level_expected_cost = buy_shares × buy_trigger_price × (1 + 0.5 × trail_buffer_pct)`
+  6. `buy_shares = max(0, ⌊level_budget / (buy_trigger_price × (1 + trail_buffer_pct))⌋)`（`buy_shares = 0` 的層照常輸出）
+  7. `cumulative_investment = round_price(invested_capital + cumulative_expected_cost)`（累加至本層）
+  8. `take_profit_price = round_price(buy_trigger_price × (1 + take_profit_pct))`、`breached = (current_price ≤ buy_trigger_price)`（未提供 `current_price` 時為 `null`）
   9. `reverse_sell`（**各層維持以當下 `base_profit_pool` 獨立試算，不跨層累計**）：
-     - `sell_trigger_price = TP_j`、`sell_trail_pct = round_ratio(y)`
-     - 保守估算賣價：`TP_est_j = TP_j × (1 − 0.5y)`
-     - `ΔΠ_j = Q_j × (TP_est_j − P_j)`、`Pool_avail_j = base_profit_pool + ΔΠ_j × P0`
-     - `retain_shares = min(Q_j, max(0, ⌊Pool_avail_j / TP_est_j⌋))`、`sell_shares = Q_j − retain_shares`
-     - API 輸出：`expected_profit = round_price(ΔΠ_j)`、`proj_base_pool = round_price(Pool_avail_j − retain_shares × TP_est_j)`（**留股後結餘池**）
+     - `sell_trigger_price = take_profit_price`、`sell_trail_pct = round_ratio(trail_buffer_pct)`
+     - 保守估算賣價：`estimated_exit_price = take_profit_price × (1 − 0.5 × trail_buffer_pct)`
+     - `level_expected_profit = buy_shares × (estimated_exit_price − buy_trigger_price)`、`available_base_pool = base_profit_pool + level_expected_profit × base_ratio`
+     - `retain_shares = min(buy_shares, max(0, ⌊available_base_pool / estimated_exit_price⌋))`、`sell_shares = buy_shares − retain_shares`
+     - API 輸出：`expected_profit = round_price(level_expected_profit)`、`projected_base_pool = round_price(available_base_pool − retain_shares × estimated_exit_price)`（**留股後結餘池**）
 
 ### 3.6 停利結算運算（`compute_settlement`）
 
 對已成交的 `grid` lot 以實際出場價 `exit_price` 結算（非 `grid` lot 或 `exit_price ≤ lot.price` 回 `422`）：
-1. `ΔΠ = Q × (exit_price − lot.price)`、`Pool_avail = base_profit_pool + ΔΠ × P0`。
-2. `retain_shares` 若未提供，自動取 `min(Q, max(0, ⌊Pool_avail / exit_price⌋))`；若手動提供，須滿足整數 `0 ≤ retain_shares ≤ Q` 且 `retain_shares × exit_price ≤ Pool_avail`，否則回 `422`。
-3. `sell_shares = Q − retain_shares`。
-4. `new_realized_profit = round_price(realized_profit + ΔΠ)`。
-5. `new_base_profit_pool = round_price(Pool_avail − retain_shares × exit_price)`。
-6. 若 `retain_shares > 0`：已有 `base` lot 時以 `exit_price` 併入並更新為加權平均價 `round_price((Q_base × P_base + retain_shares × exit_price) / (Q_base + retain_shares))`；無 `base` lot 時新增一筆 `type = "base"`、`shares = retain_shares`、`price = round_price(exit_price)`。
+1. `realized_gain = lot_shares × (exit_price − lot.price)`、`available_base_pool = base_profit_pool + realized_gain × base_ratio`。
+2. `retain_shares` 若未提供，自動取 `min(lot_shares, max(0, ⌊available_base_pool / exit_price⌋))`；若手動提供，須滿足整數 `0 ≤ retain_shares ≤ lot_shares` 且 `retain_shares × exit_price ≤ available_base_pool`，否則回 `422`。
+3. `sell_shares = lot_shares − retain_shares`。
+4. `new_realized_profit = round_price(realized_profit + realized_gain)`。
+5. `new_base_profit_pool = round_price(available_base_pool − retain_shares × exit_price)`。
+6. 若 `retain_shares > 0`：已有 `base` lot 時以 `exit_price` 併入並更新為加權平均價 `round_price((existing_base_shares × existing_base_price + retain_shares × exit_price) / (existing_base_shares + retain_shares))`；無 `base` lot 時新增一筆 `type = "base"`、`shares = retain_shares`、`price = round_price(exit_price)`。
 
 ---
 
@@ -149,7 +174,7 @@
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算（不讀寫檔案），回傳 `params_summary`、`dashboard`、`holdings`、`future_grid` |
 | `GET` | `/api/v1/holdings` | 列出所有已儲存股票代號（依字母排序） |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數、ATR 設定與持股列表 |
-| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（`realized_profit`、`base_profit_pool`、配對的 `atr_14_pct`/`atr_50_pct`、`atr_source`、`atr_date` 更新時省略則保留既有值；無任何 lot 時依 `Q0` 自動建立 `base` lot，已有 lot 時不異動既有 lot） |
+| `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（`realized_profit`、`base_profit_pool`、配對的 `atr_14_pct`/`atr_50_pct`、`atr_source`、`atr_date` 更新時省略則保留既有值；無任何 lot 時依 `initial_base_shares` 自動建立 `base` lot，已有 lot 時不異動既有 lot） |
 | `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定與持股 |
 | `POST` | `/api/v1/holdings/{symbol}/lots` | 新增單筆持股（已有 `base` lot 再新增回 `409 BASE_LOT_EXISTS`） |
 | `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（改為 `base` 且已有其他 `base` lot 回 `409 BASE_LOT_EXISTS`） |
@@ -167,35 +192,40 @@
   - `uv run mypy app tests`
   - `uv run pytest --cov=app -v`（全部 mock、不連網，branch coverage 門檻 `≥ 85%`）
   - `uv run pip-audit --strict`
-- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（盤後結束 20:00 ET / 提前收盤 17:00 ET 切點與台灣維護作業視窗）、行情快取／跨切點切換／過期資料行為、Holdings CRUD 與結算、追蹤緩衝 `y` 捨入、累計底倉獲利池及實戰固定錨點／絕對刻度網格規則。
+- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（盤後結束 20:00 ET / 提前收盤 17:00 ET 切點與台灣維護作業視窗）、行情快取／跨切點切換／過期資料行為、Holdings CRUD 與結算、追蹤緩衝 `trail_buffer_pct` 捨入、累計底倉獲利池及實戰固定錨點／絕對刻度網格規則。
 
 ---
 
 ## 6. 設計決策與變更紀錄（Design Decisions）
 
-- **2026-11-23（PR #7）追蹤緩衝 `y` 限制至百分比小數第 2 位**：
+- **2026-11-23（PR #7）追蹤緩衝 `trail_buffer_pct` 限制至百分比小數第 2 位**：
   - **背景**：券商追蹤停損／買入掛單僅能輸入至百分比小數點後兩位（如 `0.85%`）。
-  - **決定**：計算 `y = b × atr_14_pct` 後立即以 `ROUND_HALF_EVEN` 量化至 `0.0001`（`round_trail_pct`），後續所有公式均採用此值，API 仍維持 6 位小數字串格式以相容其他比例欄位。
+  - **決定**：計算 `trail_buffer_pct = trail_buffer_atr_mult × atr_14_pct` 後立即以 `ROUND_HALF_EVEN` 量化至 `0.0001`（`round_trail_pct`），後續所有公式均採用此值，API 仍維持 6 位小數字串格式以相容其他比例欄位。
 - **2026-11-23（PR #8）已成交網格由低到高遞進累計底倉獲利池與保守賣價估算**：
-  - **背景**：開盤前一次預掛多筆已成交網格停利單時，各層獨立試算會在獲利池接近 1 股時重複預支同一筆池金（超留），或遺漏連續停利累積出的留股；且追蹤停利回檔可能使實際賣價略低於觸發價 `TP`。
+  - **背景**：開盤前一次預掛多筆已成交網格停利單時，各層獨立試算會在獲利池接近 1 股時重複預支同一筆池金（超留），或遺漏連續停利累積出的留股；且追蹤停利回檔可能使實際賣價略低於觸發價 `take_profit_price`。
   - **決定**：
-    1. 停利估算賣價改採保守期望中值 `TP × (1 − 0.5y)`（對稱於買入端 `P_k × (1 + 0.5y)`）。
-    2. 已成交 `grid` 持股依 `TP` 由低到高遞進累計底倉獲利池，每層留股後立即扣除 `retain_shares × TP_est` 再傳給下一層。
+    1. 停利估算賣價改採保守期望中值 `take_profit_price × (1 − 0.5 × trail_buffer_pct)`（對稱於買入端 `buy_trigger_price × (1 + 0.5 × trail_buffer_pct)`）。
+    2. 已成交 `grid` 持股依 `take_profit_price` 由低到高遞進累計底倉獲利池，每層留股後立即扣除 `retain_shares × estimated_exit_price` 再傳給下一層。
     3. `future_grid` 的 `reverse_sell` 維持以當下 `base_profit_pool` 獨立試算（因開盤前無法預知當日回檔深度）。
-    4. `proj_base_pool` 統一輸出「留股後結餘池」。
+    4. `projected_base_pool` 統一輸出「留股後結餘池」。
 - **2026-12-09 實戰模式未來加碼網格改採固定錨點與絕對層數刻度**：
   - **背景**：先前實戰模式以既有持股最低成交價 `min(price)` 作為浮動錨點，會因盤中滑價、跳空低開、部分停利或少賣留股併入底倉導致加權成本變動，使整個未來網格座標系漂移。
   - **決定**：
-    1. **固定錨點**：所有網格線永遠以初始建倉基準價 `initial_price` 為錨點（`P_anchor = initial_price`），建立時間不變的固定價格座標系，不隨成交價、停利結算或留股加權成本移動。
-    2. **嚴格依序固定刻度**：實戰模式已持有 `m` 筆網格時，未來剩餘 `N_rem = N − m` 層直接對應絕對層數 `j = m + 1…N`，以 `P_j = round_price(initial_price × (1 − x)^j)` 計算，並以剩餘步序 `s = 1…N_rem` 幾何分配剩餘預算。
+    1. **固定錨點**：所有網格線永遠以初始建倉基準價 `initial_price` 為錨點（`anchor_price = initial_price`），建立時間不變的固定價格座標系，不隨成交價、停利結算或留股加權成本移動。
+    2. **嚴格依序固定刻度**：實戰模式已持有 `filled_grid_count` 筆網格時，未來剩餘 `remaining_grid_levels = total_grid_levels − filled_grid_count` 層直接對應絕對層數 `level = filled_grid_count + 1…total_grid_levels`，以 `buy_trigger_price = round_price(initial_price × (1 − grid_step_pct)^level)` 計算，並以剩餘步序 `step = 1…remaining_grid_levels` 幾何分配剩餘預算。
     3. **不防範重複或密集掛單**：不針對跳空低開、滑價或部分停利額外過濾價位或避免與既有成交價重疊／高於既有成交價，盤中雜訊交由追蹤限價單（Trail Limit）處理。
 - **2026-12-10 交易日收盤切點改對齊盤後結束與 20:00–21:00 ET 維護休市視窗**：
   - **背景**：美股進入 23/5 交易時段且券商端（如 IBKR `STP LMT` + `Outside RTH`）啟用盤前盤後成交後，原本以正規盤收盤 + 15 分鐘（16:15 ET）作為切點時，盤後交易（16:00–20:00 ET）仍在進行，若於 16:15–20:00 ET 進行每日結算與重掛，容易與盤後成交產生競態、導致帳本與實際部位不同步。
   - **決定**：
     1. `get_latest_closed_session(now)` 改以 `session_close + 4 小時`（`AFTER_HOURS_DURATION`）判定該交易日已完全收盤：一般交易日為 **20:00 ET**，提前收盤日（13:00 ET）為 **17:00 ET**。
     2. 每日固定作業（結算 `/settle`、補登成交、重掛新單）統一安排於 **20:00–21:00 ET** 全市場維護休市 1 小時（台灣冬令 **09:00–10:00** / 夏令 **08:00–09:00**），此時 16:00 ET 正規盤收盤價與 ATR 已穩定且盤後交易完全結束。
-- **2026-12-10 買入單新增止損限價欄位（`P_j_stop_limit`、`buy_stop_limit_price`）**：
+- **2026-12-10 買入單新增止損限價欄位（`buy_stop_limit_price`）**：
   - **背景**：實務上於 IBKR 掛止損限價買單（`STP LMT`）時，除觸發價與最高買入價（止損價）外，亦須填入止損限價以保留成交緩衝。
   - **決定**：
-    1. `FutureGridLevel` 新增 `P_j_stop_limit = round_price(P_j_max × (1 + y))`，`ReverseBuyOrder` 新增 `buy_stop_limit_price = round_price(buy_max_price × (1 + y))`。
-    2. 以捨入後的最高買入價（止損價）再乘以 `1 + y` 並以銀行家捨入取至小數第 2 位，與系統既有由上游捨入掛單價推導下游價格的規則一致；不影響原有股數配置 `Q_j` 與累計投入估算。
+    1. `FutureGridLevel` 與 `ReverseBuyOrder` 皆具備 `buy_stop_limit_price = round_price(buy_max_price × (1 + trail_buffer_pct))`。
+    2. 以捨入後的最高買入價（止損價）再乘以 `1 + trail_buffer_pct` 並以銀行家捨入取至小數第 2 位，與系統既有由上游捨入掛單價推導下游價格的規則一致；不影響原有股數配置 `buy_shares` 與累計投入估算。
+- **2026-12-10 全面重構變數與 API 欄位命名並移除舊啟動歸檔文件**：
+  - **背景**：既有程式碼、API Schema、JSON 儲存格式與規格書大量沿用單字母數學代號（如 `B`、`P0`、`a`、`b`、`c`、`K`、`x`、`y`、`z`、`N`、`P_j`、`Q_j`）與不一致縮寫，降低可讀性與維護性；且早期 `docs/archive/backend_prompt.md` 已不再需要保留。
+  - **決定**：
+    1. 程式碼內部變數、領域模型、FastAPI 請求／回應 Schema、`holdings.json` 儲存鍵名與本規格書全面統一為具完整語意的 `snake_case` 命名（不保留舊鍵相容）；所有百分比／比例欄位統一以 `_pct` 結尾，四個 ATR 倍數參數統一以 `_atr_mult` 結尾，`FutureGridLevel` 與 `ReverseBuyOrder` 的買入價欄位命名完全對齊（`buy_trigger_price`、`buy_max_price`、`buy_stop_limit_price`）。
+    2. 自專案中移除 `docs/archive/backend_prompt.md`，以本文件作為唯一規格來源。

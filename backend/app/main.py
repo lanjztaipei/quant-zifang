@@ -32,8 +32,8 @@ HTTP_STATUS_CODE_MAP: dict[int, str] = {
 }
 
 
-def _configure_logging(cfg: Settings) -> None:
-    level = getattr(logging, cfg.log_level)
+def _configure_logging(app_settings: Settings) -> None:
+    level = getattr(logging, app_settings.log_level)
     app_logger = logging.getLogger("app")
     app_logger.setLevel(level)
     if not logging.getLogger().handlers and not app_logger.handlers:
@@ -58,30 +58,32 @@ def create_app(
     clock: Clock | None = None,
     fetcher: MarketDataFetcher | None = None,
 ) -> FastAPI:
-    cfg = settings or Settings.from_env()
+    resolved_settings = settings or Settings.from_env()
     active_clock = clock or SystemClock()
     active_fetcher = fetcher or YFinanceFetcher()
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
-        _configure_logging(cfg)
-        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        _configure_logging(resolved_settings)
+        resolved_settings.data_dir.mkdir(parents=True, exist_ok=True)
         ca_bundle = ensure_ascii_ca_bundle()
         if ca_bundle is not None:
             logger.info("Configured ASCII CURL_CA_BUNDLE at %s", ca_bundle)
 
-        app_instance.state.settings = cfg
+        app_instance.state.settings = resolved_settings
         app_instance.state.market_provider = MarketDataProvider(
             fetcher=active_fetcher,
-            cache_path=cfg.data_dir / "atr_cache.json",
+            cache_path=resolved_settings.data_dir / "atr_cache.json",
             clock=active_clock,
         )
-        app_instance.state.holdings_repo = JsonHoldingsStore(cfg.data_dir / "holdings.json")
+        app_instance.state.holdings_repo = JsonHoldingsStore(
+            resolved_settings.data_dir / "holdings.json"
+        )
         logger.info(
             "Quant Zifang API started (env=%s, log_level=%s, data_dir=%s)",
-            cfg.env,
-            cfg.log_level,
-            cfg.data_dir,
+            resolved_settings.env,
+            resolved_settings.log_level,
+            resolved_settings.data_dir,
         )
         try:
             yield
@@ -92,13 +94,13 @@ def create_app(
         title="Quant Zifang（張良）API",
         description="每日開盤前一次頻率的交易掛單決策支援系統（波動率自適應網格 VAG Grid）",
         version="0.1.0",
-        debug=cfg.env == "dev",
+        debug=resolved_settings.env == "dev",
         lifespan=lifespan,
     )
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=list(cfg.cors_origins),
+        allow_origins=list(resolved_settings.cors_origins),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

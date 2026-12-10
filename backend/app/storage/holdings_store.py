@@ -57,13 +57,13 @@ class StoredLot:
 @dataclass(frozen=True)
 class StoredHolding:
     symbol: str
-    B: Decimal
+    budget: Decimal
     initial_price: Decimal
-    P0: Decimal
-    a: Decimal
-    b: Decimal
-    c: Decimal
-    K: Decimal
+    base_ratio: Decimal
+    grid_step_atr_mult: Decimal
+    trail_buffer_atr_mult: Decimal
+    take_profit_atr_mult: Decimal
+    max_depth_atr_mult: Decimal
     realized_profit: Decimal
     base_profit_pool: Decimal
     atr_14_pct: Decimal | None
@@ -75,13 +75,13 @@ class StoredHolding:
     def to_dict(self) -> dict[str, Any]:
         return {
             "symbol": self.symbol,
-            "B": fmt_price(self.B),
+            "budget": fmt_price(self.budget),
             "initial_price": fmt_price(self.initial_price),
-            "P0": str(self.P0),
-            "a": str(self.a),
-            "b": str(self.b),
-            "c": str(self.c),
-            "K": str(self.K),
+            "base_ratio": str(self.base_ratio),
+            "grid_step_atr_mult": str(self.grid_step_atr_mult),
+            "trail_buffer_atr_mult": str(self.trail_buffer_atr_mult),
+            "take_profit_atr_mult": str(self.take_profit_atr_mult),
+            "max_depth_atr_mult": str(self.max_depth_atr_mult),
             "realized_profit": fmt_price(self.realized_profit),
             "base_profit_pool": fmt_price(self.base_profit_pool),
             "atr_14_pct": fmt_ratio(self.atr_14_pct) if self.atr_14_pct is not None else None,
@@ -95,13 +95,13 @@ class StoredHolding:
     def from_dict(cls, raw: dict[str, Any]) -> StoredHolding:
         return cls(
             symbol=str(raw["symbol"]),
-            B=to_decimal(raw["B"], "B"),
+            budget=to_decimal(raw["budget"], "budget"),
             initial_price=to_decimal(raw["initial_price"], "initial_price"),
-            P0=to_decimal(raw["P0"], "P0"),
-            a=to_decimal(raw["a"], "a"),
-            b=to_decimal(raw["b"], "b"),
-            c=to_decimal(raw["c"], "c"),
-            K=to_decimal(raw["K"], "K"),
+            base_ratio=to_decimal(raw["base_ratio"], "base_ratio"),
+            grid_step_atr_mult=to_decimal(raw["grid_step_atr_mult"], "grid_step_atr_mult"),
+            trail_buffer_atr_mult=to_decimal(raw["trail_buffer_atr_mult"], "trail_buffer_atr_mult"),
+            take_profit_atr_mult=to_decimal(raw["take_profit_atr_mult"], "take_profit_atr_mult"),
+            max_depth_atr_mult=to_decimal(raw["max_depth_atr_mult"], "max_depth_atr_mult"),
             realized_profit=to_decimal(raw.get("realized_profit", "0"), "realized_profit"),
             base_profit_pool=to_decimal(raw.get("base_profit_pool", "0"), "base_profit_pool"),
             atr_14_pct=(
@@ -138,13 +138,13 @@ class HoldingsRepository(Protocol):
         self,
         symbol: str,
         *,
-        B: Decimal,
+        budget: Decimal,
         initial_price: Decimal,
-        P0: Decimal,
-        a: Decimal,
-        b: Decimal,
-        c: Decimal,
-        K: Decimal,
+        base_ratio: Decimal,
+        grid_step_atr_mult: Decimal,
+        trail_buffer_atr_mult: Decimal,
+        take_profit_atr_mult: Decimal,
+        max_depth_atr_mult: Decimal,
         realized_profit: Any = UNSET,
         base_profit_pool: Any = UNSET,
         atr_14_pct: Any = UNSET,
@@ -196,23 +196,23 @@ class JsonHoldingsStore:
         return sorted(data.keys())
 
     def get(self, symbol: str) -> StoredHolding:
-        sym = symbol.upper()
+        normalized_symbol = symbol.upper()
         data = self._store.read()
-        if sym not in data:
-            raise NotFoundError(f"找不到代號 {sym} 的持股設定")
-        return StoredHolding.from_dict(data[sym])
+        if normalized_symbol not in data:
+            raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+        return StoredHolding.from_dict(data[normalized_symbol])
 
     def upsert_params(
         self,
         symbol: str,
         *,
-        B: Decimal,
+        budget: Decimal,
         initial_price: Decimal,
-        P0: Decimal,
-        a: Decimal,
-        b: Decimal,
-        c: Decimal,
-        K: Decimal,
+        base_ratio: Decimal,
+        grid_step_atr_mult: Decimal,
+        trail_buffer_atr_mult: Decimal,
+        take_profit_atr_mult: Decimal,
+        max_depth_atr_mult: Decimal,
         realized_profit: Any = UNSET,
         base_profit_pool: Any = UNSET,
         atr_14_pct: Any = UNSET,
@@ -220,14 +220,14 @@ class JsonHoldingsStore:
         atr_source: Any = UNSET,
         atr_date: Any = UNSET,
     ) -> StoredHolding:
-        sym = validate_symbol(symbol)
+        normalized_symbol = validate_symbol(symbol)
 
         # Validate paired ATR presence before acquiring lock
-        atr14_provided = atr_14_pct is not UNSET
-        atr50_provided = atr_50_pct is not UNSET
-        if atr14_provided != atr50_provided:
+        atr_14_provided = atr_14_pct is not UNSET
+        atr_50_provided = atr_50_pct is not UNSET
+        if atr_14_provided != atr_50_provided:
             raise ValidationError("atr_14_pct 與 atr_50_pct 必須同時提供或同時省略")
-        if atr14_provided and ((atr_14_pct is None) != (atr_50_pct is None)):
+        if atr_14_provided and ((atr_14_pct is None) != (atr_50_pct is None)):
             raise ValidationError("atr_14_pct 與 atr_50_pct 必須同時有值或同時為空")
 
         if (
@@ -238,102 +238,114 @@ class JsonHoldingsStore:
             raise ValidationError("atr_source 只能為 'fetched' 或 'manual'")
 
         def _mutate(data: dict[str, Any]) -> StoredHolding:
-            existing = StoredHolding.from_dict(data[sym]) if sym in data else None
+            existing = (
+                StoredHolding.from_dict(data[normalized_symbol])
+                if normalized_symbol in data
+                else None
+            )
 
-            eff_realized = (
+            effective_realized_profit = (
                 realized_profit
                 if realized_profit is not UNSET and realized_profit is not None
                 else (existing.realized_profit if existing is not None else ZERO)
             )
-            eff_pool = (
+            effective_base_profit_pool = (
                 base_profit_pool
                 if base_profit_pool is not UNSET and base_profit_pool is not None
                 else (existing.base_profit_pool if existing is not None else ZERO)
             )
-            eff_atr14 = (
+            effective_atr_14_pct = (
                 atr_14_pct
-                if atr14_provided
+                if atr_14_provided
                 else (existing.atr_14_pct if existing is not None else None)
             )
-            eff_atr50 = (
+            effective_atr_50_pct = (
                 atr_50_pct
-                if atr50_provided
+                if atr_50_provided
                 else (existing.atr_50_pct if existing is not None else None)
             )
-            eff_atr_source = (
+            effective_atr_source = (
                 atr_source
                 if atr_source is not UNSET
                 else (existing.atr_source if existing is not None else None)
             )
-            eff_atr_date = (
+            effective_atr_date = (
                 atr_date
                 if atr_date is not UNSET
                 else (existing.atr_date if existing is not None else None)
             )
 
             validate_core_params(
-                B=B,
+                budget=budget,
                 initial_price=initial_price,
-                P0=P0,
-                a=a,
-                b=b,
-                c=c,
-                K=K,
-                realized_profit=eff_realized,
-                base_profit_pool=eff_pool,
+                base_ratio=base_ratio,
+                grid_step_atr_mult=grid_step_atr_mult,
+                trail_buffer_atr_mult=trail_buffer_atr_mult,
+                take_profit_atr_mult=take_profit_atr_mult,
+                max_depth_atr_mult=max_depth_atr_mult,
+                realized_profit=effective_realized_profit,
+                base_profit_pool=effective_base_profit_pool,
             )
-            if eff_atr14 is not None and eff_atr50 is not None:
-                validate_atr_params(atr_14_pct=eff_atr14, atr_50_pct=eff_atr50, a=a)
+            if effective_atr_14_pct is not None and effective_atr_50_pct is not None:
+                validate_atr_params(
+                    atr_14_pct=effective_atr_14_pct,
+                    atr_50_pct=effective_atr_50_pct,
+                    grid_step_atr_mult=grid_step_atr_mult,
+                )
 
             existing_lots = list(existing.lots) if existing is not None else []
             if len(existing_lots) == 0:
-                q0 = compute_initial_base_shares(
-                    B=B,
-                    realized_profit=eff_realized,
-                    P0=P0,
+                initial_base_shares = compute_initial_base_shares(
+                    budget=budget,
+                    realized_profit=effective_realized_profit,
+                    base_ratio=base_ratio,
                     initial_price=initial_price,
                 )
-                if q0 > 0:
+                if initial_base_shares > 0:
                     existing_lots = [
                         StoredLot(
                             id=str(uuid.uuid4()),
                             type="base",
                             price=round_price(initial_price),
-                            shares=q0,
+                            shares=initial_base_shares,
                             filled_at=None,
                             note=None,
                         )
                     ]
 
             updated = StoredHolding(
-                symbol=sym,
-                B=round_price(B),
+                symbol=normalized_symbol,
+                budget=round_price(budget),
                 initial_price=round_price(initial_price),
-                P0=P0,
-                a=a,
-                b=b,
-                c=c,
-                K=K,
-                realized_profit=round_price(eff_realized),
-                base_profit_pool=round_price(eff_pool),
-                atr_14_pct=round_ratio(eff_atr14) if eff_atr14 is not None else None,
-                atr_50_pct=round_ratio(eff_atr50) if eff_atr50 is not None else None,
-                atr_source=eff_atr_source,
-                atr_date=eff_atr_date,
+                base_ratio=base_ratio,
+                grid_step_atr_mult=grid_step_atr_mult,
+                trail_buffer_atr_mult=trail_buffer_atr_mult,
+                take_profit_atr_mult=take_profit_atr_mult,
+                max_depth_atr_mult=max_depth_atr_mult,
+                realized_profit=round_price(effective_realized_profit),
+                base_profit_pool=round_price(effective_base_profit_pool),
+                atr_14_pct=(
+                    round_ratio(effective_atr_14_pct) if effective_atr_14_pct is not None else None
+                ),
+                atr_50_pct=(
+                    round_ratio(effective_atr_50_pct) if effective_atr_50_pct is not None else None
+                ),
+                atr_source=effective_atr_source,
+                atr_date=effective_atr_date,
                 lots=tuple(existing_lots),
             )
-            data[sym] = updated.to_dict()
+            data[normalized_symbol] = updated.to_dict()
             return updated
 
         return self._store.update(_mutate)
 
     def delete_symbol(self, symbol: str) -> None:
-        sym = symbol.upper()
+        normalized_symbol = symbol.upper()
 
         def _mutate(data: dict[str, Any]) -> None:
-            if sym not in data:
-                raise NotFoundError(f"找不到代號 {sym} 的持股設定")
-            del data[sym]
+            if normalized_symbol not in data:
+                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+            del data[normalized_symbol]
 
         self._store.update(_mutate)
 
@@ -347,15 +359,17 @@ class JsonHoldingsStore:
         filled_at: str | None = None,
         note: str | None = None,
     ) -> tuple[str, StoredHolding]:
-        sym = symbol.upper()
+        normalized_symbol = symbol.upper()
         validate_lot_fields(lot_type, price, shares)
 
         def _mutate(data: dict[str, Any]) -> tuple[str, StoredHolding]:
-            if sym not in data:
-                raise NotFoundError(f"找不到代號 {sym} 的持股設定")
-            holding = StoredHolding.from_dict(data[sym])
+            if normalized_symbol not in data:
+                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+            holding = StoredHolding.from_dict(data[normalized_symbol])
             if lot_type == "base" and any(lot.type == "base" for lot in holding.lots):
-                raise BaseLotExistsError(f"代號 {sym} 已存在底倉（base lot），不可重複新增")
+                raise BaseLotExistsError(
+                    f"代號 {normalized_symbol} 已存在底倉（base lot），不可重複新增"
+                )
 
             new_id = str(uuid.uuid4())
             new_lot = StoredLot(
@@ -368,13 +382,13 @@ class JsonHoldingsStore:
             )
             updated = StoredHolding(
                 symbol=holding.symbol,
-                B=holding.B,
+                budget=holding.budget,
                 initial_price=holding.initial_price,
-                P0=holding.P0,
-                a=holding.a,
-                b=holding.b,
-                c=holding.c,
-                K=holding.K,
+                base_ratio=holding.base_ratio,
+                grid_step_atr_mult=holding.grid_step_atr_mult,
+                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
+                take_profit_atr_mult=holding.take_profit_atr_mult,
+                max_depth_atr_mult=holding.max_depth_atr_mult,
                 realized_profit=holding.realized_profit,
                 base_profit_pool=holding.base_profit_pool,
                 atr_14_pct=holding.atr_14_pct,
@@ -383,7 +397,7 @@ class JsonHoldingsStore:
                 atr_date=holding.atr_date,
                 lots=holding.lots + (new_lot,),
             )
-            data[sym] = updated.to_dict()
+            data[normalized_symbol] = updated.to_dict()
             return new_id, updated
 
         return self._store.update(_mutate)
@@ -399,27 +413,27 @@ class JsonHoldingsStore:
         filled_at: str | None = None,
         note: str | None = None,
     ) -> StoredHolding:
-        sym = symbol.upper()
+        normalized_symbol = symbol.upper()
         validate_lot_fields(lot_type, price, shares)
 
         def _mutate(data: dict[str, Any]) -> StoredHolding:
-            if sym not in data:
-                raise NotFoundError(f"找不到代號 {sym} 的持股設定")
-            holding = StoredHolding.from_dict(data[sym])
-            target_idx = next(
-                (i for i, lot in enumerate(holding.lots) if lot.id == lot_id),
+            if normalized_symbol not in data:
+                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+            holding = StoredHolding.from_dict(data[normalized_symbol])
+            target_index = next(
+                (lot_index for lot_index, lot in enumerate(holding.lots) if lot.id == lot_id),
                 None,
             )
-            if target_idx is None:
+            if target_index is None:
                 raise NotFoundError(f"找不到持股編號 {lot_id}")
 
             if lot_type == "base" and any(
                 lot.type == "base" and lot.id != lot_id for lot in holding.lots
             ):
-                raise BaseLotExistsError(f"代號 {sym} 已存在其他底倉（base lot）")
+                raise BaseLotExistsError(f"代號 {normalized_symbol} 已存在其他底倉（base lot）")
 
             new_lots = list(holding.lots)
-            new_lots[target_idx] = StoredLot(
+            new_lots[target_index] = StoredLot(
                 id=lot_id,
                 type=lot_type,
                 price=round_price(price),
@@ -429,13 +443,13 @@ class JsonHoldingsStore:
             )
             updated = StoredHolding(
                 symbol=holding.symbol,
-                B=holding.B,
+                budget=holding.budget,
                 initial_price=holding.initial_price,
-                P0=holding.P0,
-                a=holding.a,
-                b=holding.b,
-                c=holding.c,
-                K=holding.K,
+                base_ratio=holding.base_ratio,
+                grid_step_atr_mult=holding.grid_step_atr_mult,
+                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
+                take_profit_atr_mult=holding.take_profit_atr_mult,
+                max_depth_atr_mult=holding.max_depth_atr_mult,
                 realized_profit=holding.realized_profit,
                 base_profit_pool=holding.base_profit_pool,
                 atr_14_pct=holding.atr_14_pct,
@@ -444,31 +458,31 @@ class JsonHoldingsStore:
                 atr_date=holding.atr_date,
                 lots=tuple(new_lots),
             )
-            data[sym] = updated.to_dict()
+            data[normalized_symbol] = updated.to_dict()
             return updated
 
         return self._store.update(_mutate)
 
     def delete_lot(self, symbol: str, lot_id: str) -> StoredHolding:
-        sym = symbol.upper()
+        normalized_symbol = symbol.upper()
 
         def _mutate(data: dict[str, Any]) -> StoredHolding:
-            if sym not in data:
-                raise NotFoundError(f"找不到代號 {sym} 的持股設定")
-            holding = StoredHolding.from_dict(data[sym])
+            if normalized_symbol not in data:
+                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+            holding = StoredHolding.from_dict(data[normalized_symbol])
             new_lots = [lot for lot in holding.lots if lot.id != lot_id]
             if len(new_lots) == len(holding.lots):
                 raise NotFoundError(f"找不到持股編號 {lot_id}")
 
             updated = StoredHolding(
                 symbol=holding.symbol,
-                B=holding.B,
+                budget=holding.budget,
                 initial_price=holding.initial_price,
-                P0=holding.P0,
-                a=holding.a,
-                b=holding.b,
-                c=holding.c,
-                K=holding.K,
+                base_ratio=holding.base_ratio,
+                grid_step_atr_mult=holding.grid_step_atr_mult,
+                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
+                take_profit_atr_mult=holding.take_profit_atr_mult,
+                max_depth_atr_mult=holding.max_depth_atr_mult,
                 realized_profit=holding.realized_profit,
                 base_profit_pool=holding.base_profit_pool,
                 atr_14_pct=holding.atr_14_pct,
@@ -477,7 +491,7 @@ class JsonHoldingsStore:
                 atr_date=holding.atr_date,
                 lots=tuple(new_lots),
             )
-            data[sym] = updated.to_dict()
+            data[normalized_symbol] = updated.to_dict()
             return updated
 
         return self._store.update(_mutate)
@@ -490,25 +504,25 @@ class JsonHoldingsStore:
         exit_price: Decimal,
         retain_shares: int | None = None,
     ) -> tuple[SettlementSummary, StoredHolding]:
-        sym = symbol.upper()
+        normalized_symbol = symbol.upper()
 
         def _mutate(data: dict[str, Any]) -> tuple[SettlementSummary, StoredHolding]:
-            if sym not in data:
-                raise NotFoundError(f"找不到代號 {sym} 的持股設定")
-            holding = StoredHolding.from_dict(data[sym])
+            if normalized_symbol not in data:
+                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+            holding = StoredHolding.from_dict(data[normalized_symbol])
 
             target_lot = next((lot for lot in holding.lots if lot.id == lot_id), None)
             if target_lot is None:
                 raise NotFoundError(f"找不到持股編號 {lot_id}")
 
             base_lot = next((lot for lot in holding.lots if lot.type == "base"), None)
-            calc = compute_settlement(
+            settlement = compute_settlement(
                 lot_type=target_lot.type,
                 lot_price=target_lot.price,
                 lot_shares=target_lot.shares,
                 exit_price=exit_price,
                 retain_shares=retain_shares,
-                P0=holding.P0,
+                base_ratio=holding.base_ratio,
                 realized_profit=holding.realized_profit,
                 base_profit_pool=holding.base_profit_pool,
                 existing_base_shares=base_lot.shares if base_lot is not None else None,
@@ -519,15 +533,15 @@ class JsonHoldingsStore:
             for lot in holding.lots:
                 if lot.id == lot_id:
                     continue
-                if base_lot is not None and lot.id == base_lot.id and calc.retain_shares > 0:
-                    assert calc.new_base_shares is not None
-                    assert calc.new_base_price is not None
+                if base_lot is not None and lot.id == base_lot.id and settlement.retain_shares > 0:
+                    assert settlement.new_base_shares is not None
+                    assert settlement.new_base_price is not None
                     new_lots.append(
                         StoredLot(
                             id=lot.id,
                             type="base",
-                            price=calc.new_base_price,
-                            shares=calc.new_base_shares,
+                            price=settlement.new_base_price,
+                            shares=settlement.new_base_shares,
                             filled_at=lot.filled_at,
                             note=lot.note,
                         )
@@ -535,16 +549,16 @@ class JsonHoldingsStore:
                 else:
                     new_lots.append(lot)
 
-            if base_lot is None and calc.retain_shares > 0:
-                assert calc.new_base_shares is not None
-                assert calc.new_base_price is not None
+            if base_lot is None and settlement.retain_shares > 0:
+                assert settlement.new_base_shares is not None
+                assert settlement.new_base_price is not None
                 new_lots.insert(
                     0,
                     StoredLot(
                         id=str(uuid.uuid4()),
                         type="base",
-                        price=calc.new_base_price,
-                        shares=calc.new_base_shares,
+                        price=settlement.new_base_price,
+                        shares=settlement.new_base_shares,
                         filled_at=None,
                         note=None,
                     ),
@@ -552,31 +566,31 @@ class JsonHoldingsStore:
 
             updated = StoredHolding(
                 symbol=holding.symbol,
-                B=holding.B,
+                budget=holding.budget,
                 initial_price=holding.initial_price,
-                P0=holding.P0,
-                a=holding.a,
-                b=holding.b,
-                c=holding.c,
-                K=holding.K,
-                realized_profit=calc.new_realized_profit,
-                base_profit_pool=calc.new_base_profit_pool,
+                base_ratio=holding.base_ratio,
+                grid_step_atr_mult=holding.grid_step_atr_mult,
+                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
+                take_profit_atr_mult=holding.take_profit_atr_mult,
+                max_depth_atr_mult=holding.max_depth_atr_mult,
+                realized_profit=settlement.new_realized_profit,
+                base_profit_pool=settlement.new_base_profit_pool,
                 atr_14_pct=holding.atr_14_pct,
                 atr_50_pct=holding.atr_50_pct,
                 atr_source=holding.atr_source,
                 atr_date=holding.atr_date,
                 lots=tuple(new_lots),
             )
-            data[sym] = updated.to_dict()
+            data[normalized_symbol] = updated.to_dict()
 
             summary = SettlementSummary(
                 lot_id=lot_id,
                 exit_price=round_price(exit_price),
-                realized_gain=calc.delta_pi,
-                retain_shares=calc.retain_shares,
-                sell_shares=calc.sell_shares,
-                realized_profit=calc.new_realized_profit,
-                base_profit_pool=calc.new_base_profit_pool,
+                realized_gain=settlement.realized_gain,
+                retain_shares=settlement.retain_shares,
+                sell_shares=settlement.sell_shares,
+                realized_profit=settlement.new_realized_profit,
+                base_profit_pool=settlement.new_base_profit_pool,
             )
             return summary, updated
 

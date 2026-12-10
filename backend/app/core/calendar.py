@@ -42,15 +42,15 @@ def get_latest_closed_session(now: datetime) -> date:
     now_et = now.astimezone(ET_TZ)
     today_et = now_et.date()
 
-    cal = _get_xnys_calendar()
-    if today_et > cal.last_session.date():
-        cal = _get_xnys_calendar(today_et.year + 1)
+    calendar = _get_xnys_calendar()
+    if today_et > calendar.last_session.date():
+        calendar = _get_xnys_calendar(today_et.year + 1)
 
-    ts_today = pd.Timestamp(today_et)
-    if cal.is_session(ts_today):
-        close_utc = cal.session_close(ts_today).to_pydatetime()
+    today_timestamp = pd.Timestamp(today_et)
+    if calendar.is_session(today_timestamp):
+        close_utc = calendar.session_close(today_timestamp).to_pydatetime()
         if now >= close_utc + AFTER_HOURS_DURATION:
             return today_et
-        return cast(date, cal.previous_session(ts_today).date())
+        return cast(date, calendar.previous_session(today_timestamp).date())
 
-    return cast(date, cal.date_to_session(ts_today, direction="previous").date())
+    return cast(date, calendar.date_to_session(today_timestamp, direction="previous").date())

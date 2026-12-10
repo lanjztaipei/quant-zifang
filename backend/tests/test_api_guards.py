@@ -11,13 +11,13 @@ def test_gc05d_levels_exceed_100_returns_422(make_client) -> None:
         "/api/v1/calculator/compute",
         json={
             "symbol": "AAPL",
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 100,
-            "P0": 0.3,
-            "a": 0.05,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 6,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 0.05,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 6,
             "atr_14_pct": 0.025,
             "atr_50_pct": 0.02,
         },
@@ -26,19 +26,19 @@ def test_gc05d_levels_exceed_100_returns_422(make_client) -> None:
     assert resp.json()["code"] == "VALIDATION_ERROR"
 
 
-def test_gc05e_step_x_ge_1_returns_422(make_client) -> None:
+def test_gc05e_grid_step_ge_1_returns_422(make_client) -> None:
     client = make_client()
     resp = client.post(
         "/api/v1/calculator/compute",
         json={
             "symbol": "AAPL",
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 100,
-            "P0": 0.3,
-            "a": 2.0,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 6,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 2.0,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 6,
             "atr_14_pct": 0.6,
             "atr_50_pct": 0.02,
         },
@@ -53,13 +53,13 @@ def test_calculator_compute_outputs_decimal_strings_gc01(make_client) -> None:
         "/api/v1/calculator/compute",
         json={
             "symbol": "aapl",
-            "B": "10000",
+            "budget": "10000",
             "initial_price": "100",
-            "P0": "0.3",
-            "a": "0.6",
-            "b": "0.1",
-            "c": "0.5",
-            "K": "6",
+            "base_ratio": "0.3",
+            "grid_step_atr_mult": "0.6",
+            "trail_buffer_atr_mult": "0.1",
+            "take_profit_atr_mult": "0.5",
+            "max_depth_atr_mult": "6",
             "atr_14_pct": "0.025",
             "atr_50_pct": "0.02",
         },
@@ -69,40 +69,40 @@ def test_calculator_compute_outputs_decimal_strings_gc01(make_client) -> None:
     assert body["symbol"] == "AAPL"
     assert body["mode"] == "new"
     assert body["params_summary"] == {
-        "atr_eff_pct": "0.025000",
-        "x": "0.015000",
-        "y": "0.002500",
-        "z": "0.012500",
-        "N": 10,
-        "N_rem": 10,
-        "max_safe_drop": "0.140270",
+        "effective_atr_pct": "0.025000",
+        "grid_step_pct": "0.015000",
+        "trail_buffer_pct": "0.002500",
+        "take_profit_pct": "0.012500",
+        "total_grid_levels": 10,
+        "remaining_grid_levels": 10,
+        "max_safe_drop_pct": "0.140270",
     }
-    assert body["dashboard"]["C_now"] == "3000.00"
+    assert body["dashboard"]["invested_capital"] == "3000.00"
     assert body["dashboard"]["remaining_cash"] == "7000.00"
-    assert body["dashboard"]["utilization"] == "0.300000"
-    assert body["dashboard"]["remaining_cover"] == "0.140270"
-    assert body["dashboard"]["avg_cost"] == "100.00"
-    assert body["future_grid"][0]["P_j"] == "98.50"
-    assert body["future_grid"][0]["P_j_max"] == "98.75"
-    assert body["future_grid"][0]["P_j_stop_limit"] == "99.00"
-    assert body["future_grid"][0]["cum_invest"] == "3295.87"
-    assert body["future_grid"][9]["P_j_stop_limit"] == "86.40"
-    assert body["future_grid"][9]["cum_invest"] == "9981.01"
+    assert body["dashboard"]["utilization_pct"] == "0.300000"
+    assert body["dashboard"]["remaining_coverage_pct"] == "0.140270"
+    assert body["dashboard"]["average_cost"] == "100.00"
+    assert body["future_grid"][0]["buy_trigger_price"] == "98.50"
+    assert body["future_grid"][0]["buy_max_price"] == "98.75"
+    assert body["future_grid"][0]["buy_stop_limit_price"] == "99.00"
+    assert body["future_grid"][0]["cumulative_investment"] == "3295.87"
+    assert body["future_grid"][9]["buy_stop_limit_price"] == "86.40"
+    assert body["future_grid"][9]["cumulative_investment"] == "9981.01"
 
 
-def test_calculator_compute_rounds_trail_buffer_y_to_two_pct_decimals(make_client) -> None:
+def test_calculator_compute_rounds_trail_buffer_to_two_pct_decimals(make_client) -> None:
     client = make_client()
     resp = client.post(
         "/api/v1/calculator/compute",
         json={
             "symbol": "AAPL",
-            "B": "100000",
+            "budget": "100000",
             "initial_price": "1000",
-            "P0": "0.3",
-            "a": "0.6",
-            "b": "0.1",
-            "c": "0.5",
-            "K": "1.2",
+            "base_ratio": "0.3",
+            "grid_step_atr_mult": "0.6",
+            "trail_buffer_atr_mult": "0.1",
+            "take_profit_atr_mult": "0.5",
+            "max_depth_atr_mult": "1.2",
             "atr_14_pct": "0.02567",
             "atr_50_pct": "0.05",
             "holdings": [
@@ -114,17 +114,17 @@ def test_calculator_compute_rounds_trail_buffer_y_to_two_pct_decimals(make_clien
     assert resp.status_code == 200
     body = resp.json()
     # 0.1 * 0.02567 = 0.002567 (0.2567%) -> 0.0026 (0.26%), formatted to 6 decimals
-    assert body["params_summary"]["y"] == "0.002600"
-    assert body["dashboard"]["P_anchor"] == "1000.00"
-    assert body["holdings"][1]["tp_trail_pct"] == "0.002600"
+    assert body["params_summary"]["trail_buffer_pct"] == "0.002600"
+    assert body["dashboard"]["anchor_price"] == "1000.00"
+    assert body["holdings"][1]["take_profit_trail_pct"] == "0.002600"
     assert body["holdings"][1]["reverse_buy"]["buy_trail_pct"] == "0.002600"
     assert body["holdings"][1]["reverse_buy"]["buy_max_price"] == "955.46"
     assert body["holdings"][1]["reverse_buy"]["buy_stop_limit_price"] == "957.94"
-    assert body["future_grid"][0]["j"] == 2
+    assert body["future_grid"][0]["level"] == 2
     assert body["future_grid"][0]["buy_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["reverse_sell"]["sell_trail_pct"] == "0.002600"
-    assert body["future_grid"][0]["P_j_max"] == "943.35"
-    assert body["future_grid"][0]["P_j_stop_limit"] == "945.80"
+    assert body["future_grid"][0]["buy_max_price"] == "943.35"
+    assert body["future_grid"][0]["buy_stop_limit_price"] == "945.80"
 
 
 def test_calculator_compute_cumulative_post_retain_pool_in_api_response(make_client) -> None:
@@ -133,13 +133,13 @@ def test_calculator_compute_cumulative_post_retain_pool_in_api_response(make_cli
         "/api/v1/calculator/compute",
         json={
             "symbol": "AAPL",
-            "B": "20000",
+            "budget": "20000",
             "initial_price": "100",
-            "P0": "0.3",
-            "a": "0.6",
-            "b": "0.1",
-            "c": "0.5",
-            "K": "6",
+            "base_ratio": "0.3",
+            "grid_step_atr_mult": "0.6",
+            "trail_buffer_atr_mult": "0.1",
+            "take_profit_atr_mult": "0.5",
+            "max_depth_atr_mult": "6",
             "base_profit_pool": "80",
             "atr_14_pct": "0.04",
             "atr_50_pct": "0.05",
@@ -154,10 +154,10 @@ def test_calculator_compute_cumulative_post_retain_pool_in_api_response(make_cli
     body = resp.json()
     _, grid_hi, grid_lo = body["holdings"]
     assert grid_lo["retain_shares"] == 0
-    assert grid_lo["proj_base_pool"] == "93.00"
+    assert grid_lo["projected_base_pool"] == "93.00"
     assert grid_hi["retain_shares"] == 1
     assert grid_hi["sell_shares"] == 24
-    assert grid_hi["proj_base_pool"] == "7.32"
+    assert grid_hi["projected_base_pool"] == "7.32"
 
 
 def test_calculator_compute_rebalance_fixed_anchor_and_absolute_levels(make_client) -> None:
@@ -166,13 +166,13 @@ def test_calculator_compute_rebalance_fixed_anchor_and_absolute_levels(make_clie
         "/api/v1/calculator/compute",
         json={
             "symbol": "AAPL",
-            "B": "10000",
+            "budget": "10000",
             "initial_price": "100",
-            "P0": "0.3",
-            "a": "0.6",
-            "b": "0.1",
-            "c": "0.5",
-            "K": "2.4",
+            "base_ratio": "0.3",
+            "grid_step_atr_mult": "0.6",
+            "trail_buffer_atr_mult": "0.1",
+            "take_profit_atr_mult": "0.5",
+            "max_depth_atr_mult": "2.4",
             "atr_14_pct": "0.04",
             "atr_50_pct": "0.05",
             "holdings": [
@@ -185,10 +185,13 @@ def test_calculator_compute_rebalance_fixed_anchor_and_absolute_levels(make_clie
     assert resp.status_code == 200
     body = resp.json()
     assert body["mode"] == "rebalance"
-    assert body["params_summary"]["N"] == 4
-    assert body["params_summary"]["N_rem"] == 3
-    assert body["dashboard"]["P_anchor"] == "100.00"
-    assert [(lvl["j"], lvl["P_j"], lvl["breached"]) for lvl in body["future_grid"]] == [
+    assert body["params_summary"]["total_grid_levels"] == 4
+    assert body["params_summary"]["remaining_grid_levels"] == 3
+    assert body["dashboard"]["anchor_price"] == "100.00"
+    assert [
+        (grid_level["level"], grid_level["buy_trigger_price"], grid_level["breached"])
+        for grid_level in body["future_grid"]
+    ] == [
         (2, "94.09", True),
         (3, "91.27", False),
         (4, "88.53", False),
@@ -202,13 +205,13 @@ def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_c
     resp_h = client.put(
         "/api/v1/holdings/AAPL",
         json={
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 100,
-            "P0": 0.3,
-            "a": 0.6,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 6,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 0.6,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 6,
         },
     )
     assert resp_h.status_code == 200
@@ -236,13 +239,13 @@ def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_c
     resp_i = client.put(
         "/api/v1/holdings/AAPL",
         json={
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 90,
-            "P0": 0.3,
-            "a": 0.6,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 6,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 0.6,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 6,
         },
     )
     assert resp_i.status_code == 200
@@ -252,17 +255,17 @@ def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_c
     assert body_i["lots"][0]["price"] == "100.00"
     assert body_i["lots"][0]["shares"] == 30
 
-    # GC-05J: PUT /holdings/NVDA with Q0=0 -> lots == []
+    # GC-05J: PUT /holdings/NVDA with initial_base_shares=0 -> lots == []
     resp_j = client.put(
         "/api/v1/holdings/NVDA",
         json={
-            "B": 100,
+            "budget": 100,
             "initial_price": 500,
-            "P0": 0.3,
-            "a": 0.6,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 6,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 0.6,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 6,
         },
     )
     assert resp_j.status_code == 200
@@ -280,7 +283,7 @@ def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_c
 
     resp_k = client.put(
         "/api/v1/holdings/AAPL",
-        json={"B": 10000, "initial_price": 100, "P0": 0.3},
+        json={"budget": 10000, "initial_price": 100, "base_ratio": 0.3},
     )
     assert resp_k.status_code == 200
     body_k = resp_k.json()
@@ -327,7 +330,10 @@ def test_gc05l_not_found_404(make_client) -> None:
     )
 
     # Existing symbol, nonexistent lot_id
-    client.put("/api/v1/holdings/AAPL", json={"B": 10000, "initial_price": 100, "P0": 0.3})
+    client.put(
+        "/api/v1/holdings/AAPL",
+        json={"budget": 10000, "initial_price": 100, "base_ratio": 0.3},
+    )
     r_put = client.put(
         "/api/v1/holdings/AAPL/lots/no-such-lot",
         json={"type": "grid", "price": 95, "shares": 10},
@@ -350,18 +356,18 @@ def test_gc05l_not_found_404(make_client) -> None:
 def test_gc05m_and_gc05n_settle(make_client) -> None:
     client = make_client()
 
-    # Setup GC-06 initial state: B=10000, P0=0.3, realized_profit=500, base_profit_pool=90
-    # Create with B=10000, initial_price=100, P0=0.3 -> base lot 30 @ 100
+    # Setup GC-06 initial state: budget=10000, base_ratio=0.3, realized_profit=500, base_profit_pool=90
+    # Create with budget=10000, initial_price=100, base_ratio=0.3 -> base lot 30 @ 100
     r_init = client.put(
         "/api/v1/holdings/AAPL",
         json={
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 100,
-            "P0": 0.3,
-            "a": 0.6,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 1.2,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 0.6,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 1.2,
             "atr_14_pct": 0.04,
             "atr_50_pct": 0.05,
             "atr_source": "manual",
@@ -375,13 +381,13 @@ def test_gc05m_and_gc05n_settle(make_client) -> None:
     r_upd = client.put(
         "/api/v1/holdings/AAPL",
         json={
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 100,
-            "P0": 0.3,
-            "a": 0.6,
-            "b": 0.1,
-            "c": 0.5,
-            "K": 1.2,
+            "base_ratio": 0.3,
+            "grid_step_atr_mult": 0.6,
+            "trail_buffer_atr_mult": 0.1,
+            "take_profit_atr_mult": 0.5,
+            "max_depth_atr_mult": 1.2,
             "realized_profit": 500,
             "base_profit_pool": 90,
         },
@@ -417,7 +423,7 @@ def test_gc05m_and_gc05n_settle(make_client) -> None:
     assert r_m2.status_code == 422
     assert r_m2.json()["code"] == "VALIDATION_ERROR"
 
-    # GC-05M (3): retain_shares * exit_price > Pool_proj (pool_avail = 104.475; 2 * 98.43 = 196.86) -> 422
+    # GC-05M (3): retain_shares * exit_price > available_base_pool (104.475; 2 * 98.43 = 196.86) -> 422
     r_m3 = client.post(
         f"/api/v1/holdings/AAPL/lots/{lot2_id}/settle",
         json={"exit_price": 98.43, "retain_shares": 2},
@@ -453,13 +459,13 @@ def test_gc05m_and_gc05n_settle(make_client) -> None:
 
 def test_settle_creates_base_lot_when_none_exists(make_client) -> None:
     client = make_client()
-    # Create NVDA with Q0=0 (no base lot), then add a grid lot and settle with retain_shares=1
+    # Create NVDA with initial_base_shares=0 (no base lot), then add a grid lot and settle with retain_shares=1
     client.put(
         "/api/v1/holdings/NVDA",
         json={
-            "B": 100,
+            "budget": 100,
             "initial_price": 500,
-            "P0": 0.3,
+            "base_ratio": 0.3,
             "realized_profit": 0,
             "base_profit_pool": 90,
         },
@@ -490,9 +496,9 @@ def test_update_lot_conflict_and_put_holdings_atr_validation(make_client) -> Non
     client.put(
         "/api/v1/holdings/AAPL",
         json={
-            "B": 10000,
+            "budget": 10000,
             "initial_price": 100,
-            "P0": 0.3,
+            "base_ratio": 0.3,
             "atr_14_pct": 0.04,
             "atr_50_pct": 0.05,
         },
@@ -524,18 +530,18 @@ def test_update_lot_conflict_and_put_holdings_atr_validation(make_client) -> Non
     # Partial ATR (only atr_14_pct) -> 422
     r_partial = client.put(
         "/api/v1/holdings/AAPL",
-        json={"B": 10000, "initial_price": 100, "P0": 0.3, "atr_14_pct": 0.03},
+        json={"budget": 10000, "initial_price": 100, "base_ratio": 0.3, "atr_14_pct": 0.03},
     )
     assert r_partial.status_code == 422
     assert r_partial.json()["code"] == "VALIDATION_ERROR"
 
-    # Updating `a` such that a * existing ATR_eff >= 1 (25 * 0.05 = 1.25 >= 1) -> 422
-    r_bad_x = client.put(
+    # Updating grid_step_atr_mult such that grid_step_atr_mult * existing effective_atr_pct >= 1 (25 * 0.05 = 1.25 >= 1) -> 422
+    r_bad_step = client.put(
         "/api/v1/holdings/AAPL",
-        json={"B": 10000, "initial_price": 100, "P0": 0.3, "a": 25},
+        json={"budget": 10000, "initial_price": 100, "base_ratio": 0.3, "grid_step_atr_mult": 25},
     )
-    assert r_bad_x.status_code == 422
-    assert r_bad_x.json()["code"] == "VALIDATION_ERROR"
+    assert r_bad_step.status_code == 422
+    assert r_bad_step.json()["code"] == "VALIDATION_ERROR"
 
 
 def test_cors_and_request_validation_error_format(make_client) -> None:

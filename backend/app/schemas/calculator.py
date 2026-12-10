@@ -21,13 +21,13 @@ class LotInputSchema(BaseModel):
 
 class CalculatorComputeRequest(BaseModel):
     symbol: str
-    B: DecimalInput
+    budget: DecimalInput
     initial_price: DecimalInput
-    P0: DecimalInput = Decimal("0.30")
-    a: DecimalInput = Decimal("0.6")
-    b: DecimalInput = Decimal("0.1")
-    c: DecimalInput = Decimal("0.5")
-    K: DecimalInput = Decimal("6")
+    base_ratio: DecimalInput = Decimal("0.30")
+    grid_step_atr_mult: DecimalInput = Decimal("0.6")
+    trail_buffer_atr_mult: DecimalInput = Decimal("0.1")
+    take_profit_atr_mult: DecimalInput = Decimal("0.5")
+    max_depth_atr_mult: DecimalInput = Decimal("6")
     realized_profit: DecimalInput = Decimal("0")
     base_profit_pool: DecimalInput = Decimal("0")
     atr_14_pct: DecimalInput
@@ -51,11 +51,11 @@ class ComputedLotSchema(BaseModel):
     shares: int
     filled_at: str | None
     note: str | None
-    tp: str | None
-    tp_trail_pct: str | None
-    tp_reached: bool | None
+    take_profit_price: str | None
+    take_profit_trail_pct: str | None
+    take_profit_reached: bool | None
     expected_profit: str | None
-    proj_base_pool: str | None
+    projected_base_pool: str | None
     retain_shares: int
     sell_shares: int
     reverse_buy: ReverseBuySchema | None
@@ -65,48 +65,48 @@ class ReverseSellSchema(BaseModel):
     sell_trigger_price: str
     sell_trail_pct: str
     expected_profit: str
-    proj_base_pool: str
+    projected_base_pool: str
     retain_shares: int
     sell_shares: int
 
 
 class FutureGridLevelSchema(BaseModel):
-    j: int
-    P_j: str
+    level: int
+    buy_trigger_price: str
     buy_trail_pct: str
-    P_j_max: str
-    P_j_stop_limit: str
-    Q_j: int
-    cum_invest: str
-    TP_j: str
+    buy_max_price: str
+    buy_stop_limit_price: str
+    buy_shares: int
+    cumulative_investment: str
+    take_profit_price: str
     breached: bool | None
     reverse_sell: ReverseSellSchema
 
 
 class StrategyParamsSummarySchema(BaseModel):
-    atr_eff_pct: str
-    x: str
-    y: str
-    z: str
-    N: int
-    N_rem: int
-    max_safe_drop: str
+    effective_atr_pct: str
+    grid_step_pct: str
+    trail_buffer_pct: str
+    take_profit_pct: str
+    total_grid_levels: int
+    remaining_grid_levels: int
+    max_safe_drop_pct: str
 
 
 class StrategyDashboardSchema(BaseModel):
     total_shares: int
     base_shares: int
     grid_shares: int
-    avg_cost: str | None
-    B: str
+    average_cost: str | None
+    budget: str
     realized_profit: str
-    B_eff: str
+    effective_budget: str
     base_profit_pool: str
-    C_now: str
+    invested_capital: str
     remaining_cash: str
-    utilization: str
-    remaining_cover: str
-    P_anchor: str | None
+    utilization_pct: str
+    remaining_coverage_pct: str
+    anchor_price: str | None
     warnings: list[WarningSchema]
 
 

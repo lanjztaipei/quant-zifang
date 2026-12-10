@@ -21,13 +21,13 @@ class StoredLotSchema(BaseModel):
 
 class HoldingResponse(BaseModel):
     symbol: str
-    B: str
+    budget: str
     initial_price: str
-    P0: str
-    a: str
-    b: str
-    c: str
-    K: str
+    base_ratio: str
+    grid_step_atr_mult: str
+    trail_buffer_atr_mult: str
+    take_profit_atr_mult: str
+    max_depth_atr_mult: str
     realized_profit: str
     base_profit_pool: str
     atr_14_pct: str | None = None
@@ -42,13 +42,13 @@ class HoldingsListResponse(BaseModel):
 
 
 class UpsertHoldingRequest(BaseModel):
-    B: DecimalInput
+    budget: DecimalInput
     initial_price: DecimalInput
-    P0: DecimalInput = Decimal("0.30")
-    a: DecimalInput = Decimal("0.6")
-    b: DecimalInput = Decimal("0.1")
-    c: DecimalInput = Decimal("0.5")
-    K: DecimalInput = Decimal("6")
+    base_ratio: DecimalInput = Decimal("0.30")
+    grid_step_atr_mult: DecimalInput = Decimal("0.6")
+    trail_buffer_atr_mult: DecimalInput = Decimal("0.1")
+    take_profit_atr_mult: DecimalInput = Decimal("0.5")
+    max_depth_atr_mult: DecimalInput = Decimal("6")
     realized_profit: DecimalInput | None = None
     base_profit_pool: DecimalInput | None = None
     atr_14_pct: DecimalInput | None = None

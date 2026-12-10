@@ -25,13 +25,13 @@ router = APIRouter(prefix="/calculator", tags=["calculator"])
 def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeResponse:
     strategy_input = StrategyInput(
         symbol=payload.symbol,
-        B=payload.B,
+        budget=payload.budget,
         initial_price=payload.initial_price,
-        P0=payload.P0,
-        a=payload.a,
-        b=payload.b,
-        c=payload.c,
-        K=payload.K,
+        base_ratio=payload.base_ratio,
+        grid_step_atr_mult=payload.grid_step_atr_mult,
+        trail_buffer_atr_mult=payload.trail_buffer_atr_mult,
+        take_profit_atr_mult=payload.take_profit_atr_mult,
+        max_depth_atr_mult=payload.max_depth_atr_mult,
         realized_profit=payload.realized_profit,
         base_profit_pool=payload.base_profit_pool,
         atr_14_pct=payload.atr_14_pct,
@@ -49,37 +49,44 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
         ),
         current_price=payload.current_price,
     )
-    res = compute_strategy(strategy_input)
+    result = compute_strategy(strategy_input)
 
-    ps = res.params_summary
-    db = res.dashboard
+    params_summary = result.params_summary
+    dashboard = result.dashboard
     return CalculatorComputeResponse(
-        symbol=res.symbol,
-        mode=res.mode,
+        symbol=result.symbol,
+        mode=result.mode,
         params_summary=StrategyParamsSummarySchema(
-            atr_eff_pct=fmt_ratio(ps.atr_eff_pct),
-            x=fmt_ratio(ps.x),
-            y=fmt_ratio(ps.y),
-            z=fmt_ratio(ps.z),
-            N=ps.N,
-            N_rem=ps.N_rem,
-            max_safe_drop=fmt_ratio(ps.max_safe_drop),
+            effective_atr_pct=fmt_ratio(params_summary.effective_atr_pct),
+            grid_step_pct=fmt_ratio(params_summary.grid_step_pct),
+            trail_buffer_pct=fmt_ratio(params_summary.trail_buffer_pct),
+            take_profit_pct=fmt_ratio(params_summary.take_profit_pct),
+            total_grid_levels=params_summary.total_grid_levels,
+            remaining_grid_levels=params_summary.remaining_grid_levels,
+            max_safe_drop_pct=fmt_ratio(params_summary.max_safe_drop_pct),
         ),
         dashboard=StrategyDashboardSchema(
-            total_shares=db.total_shares,
-            base_shares=db.base_shares,
-            grid_shares=db.grid_shares,
-            avg_cost=fmt_price(db.avg_cost) if db.avg_cost is not None else None,
-            B=fmt_price(db.B),
-            realized_profit=fmt_price(db.realized_profit),
-            B_eff=fmt_price(db.B_eff),
-            base_profit_pool=fmt_price(db.base_profit_pool),
-            C_now=fmt_price(db.C_now),
-            remaining_cash=fmt_price(db.remaining_cash),
-            utilization=fmt_ratio(db.utilization),
-            remaining_cover=fmt_ratio(db.remaining_cover),
-            P_anchor=fmt_price(db.P_anchor) if db.P_anchor is not None else None,
-            warnings=[WarningSchema(code=w.code, message=w.message) for w in db.warnings],
+            total_shares=dashboard.total_shares,
+            base_shares=dashboard.base_shares,
+            grid_shares=dashboard.grid_shares,
+            average_cost=(
+                fmt_price(dashboard.average_cost) if dashboard.average_cost is not None else None
+            ),
+            budget=fmt_price(dashboard.budget),
+            realized_profit=fmt_price(dashboard.realized_profit),
+            effective_budget=fmt_price(dashboard.effective_budget),
+            base_profit_pool=fmt_price(dashboard.base_profit_pool),
+            invested_capital=fmt_price(dashboard.invested_capital),
+            remaining_cash=fmt_price(dashboard.remaining_cash),
+            utilization_pct=fmt_ratio(dashboard.utilization_pct),
+            remaining_coverage_pct=fmt_ratio(dashboard.remaining_coverage_pct),
+            anchor_price=(
+                fmt_price(dashboard.anchor_price) if dashboard.anchor_price is not None else None
+            ),
+            warnings=[
+                WarningSchema(code=warning.code, message=warning.message)
+                for warning in dashboard.warnings
+            ],
         ),
         holdings=[
             ComputedLotSchema(
@@ -89,14 +96,22 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                 shares=lot.shares,
                 filled_at=lot.filled_at,
                 note=lot.note,
-                tp=fmt_price(lot.tp) if lot.tp is not None else None,
-                tp_trail_pct=fmt_ratio(lot.tp_trail_pct) if lot.tp_trail_pct is not None else None,
-                tp_reached=lot.tp_reached,
+                take_profit_price=(
+                    fmt_price(lot.take_profit_price) if lot.take_profit_price is not None else None
+                ),
+                take_profit_trail_pct=(
+                    fmt_ratio(lot.take_profit_trail_pct)
+                    if lot.take_profit_trail_pct is not None
+                    else None
+                ),
+                take_profit_reached=lot.take_profit_reached,
                 expected_profit=(
                     fmt_price(lot.expected_profit) if lot.expected_profit is not None else None
                 ),
-                proj_base_pool=(
-                    fmt_price(lot.proj_base_pool) if lot.proj_base_pool is not None else None
+                projected_base_pool=(
+                    fmt_price(lot.projected_base_pool)
+                    if lot.projected_base_pool is not None
+                    else None
                 ),
                 retain_shares=lot.retain_shares,
                 sell_shares=lot.sell_shares,
@@ -112,28 +127,28 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                     else None
                 ),
             )
-            for lot in res.holdings
+            for lot in result.holdings
         ],
         future_grid=[
             FutureGridLevelSchema(
-                j=lvl.j,
-                P_j=fmt_price(lvl.P_j),
-                buy_trail_pct=fmt_ratio(lvl.buy_trail_pct),
-                P_j_max=fmt_price(lvl.P_j_max),
-                P_j_stop_limit=fmt_price(lvl.P_j_stop_limit),
-                Q_j=lvl.Q_j,
-                cum_invest=fmt_price(lvl.cum_invest),
-                TP_j=fmt_price(lvl.TP_j),
-                breached=lvl.breached,
+                level=grid_level.level,
+                buy_trigger_price=fmt_price(grid_level.buy_trigger_price),
+                buy_trail_pct=fmt_ratio(grid_level.buy_trail_pct),
+                buy_max_price=fmt_price(grid_level.buy_max_price),
+                buy_stop_limit_price=fmt_price(grid_level.buy_stop_limit_price),
+                buy_shares=grid_level.buy_shares,
+                cumulative_investment=fmt_price(grid_level.cumulative_investment),
+                take_profit_price=fmt_price(grid_level.take_profit_price),
+                breached=grid_level.breached,
                 reverse_sell=ReverseSellSchema(
-                    sell_trigger_price=fmt_price(lvl.reverse_sell.sell_trigger_price),
-                    sell_trail_pct=fmt_ratio(lvl.reverse_sell.sell_trail_pct),
-                    expected_profit=fmt_price(lvl.reverse_sell.expected_profit),
-                    proj_base_pool=fmt_price(lvl.reverse_sell.proj_base_pool),
-                    retain_shares=lvl.reverse_sell.retain_shares,
-                    sell_shares=lvl.reverse_sell.sell_shares,
+                    sell_trigger_price=fmt_price(grid_level.reverse_sell.sell_trigger_price),
+                    sell_trail_pct=fmt_ratio(grid_level.reverse_sell.sell_trail_pct),
+                    expected_profit=fmt_price(grid_level.reverse_sell.expected_profit),
+                    projected_base_pool=fmt_price(grid_level.reverse_sell.projected_base_pool),
+                    retain_shares=grid_level.reverse_sell.retain_shares,
+                    sell_shares=grid_level.reverse_sell.sell_shares,
                 ),
             )
-            for lvl in res.future_grid
+            for grid_level in result.future_grid
         ],
     )
