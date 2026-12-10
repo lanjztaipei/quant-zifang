@@ -40,6 +40,7 @@ class ReverseBuySchema(BaseModel):
     buy_trigger_price: str
     buy_trail_pct: str
     buy_max_price: str
+    buy_stop_limit_price: str
     shares: int
 
 
@@ -74,6 +75,7 @@ class FutureGridLevelSchema(BaseModel):
     P_j: str
     buy_trail_pct: str
     P_j_max: str
+    P_j_stop_limit: str
     Q_j: int
     cum_invest: str
     TP_j: str
