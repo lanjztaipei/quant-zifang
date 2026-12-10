@@ -2,7 +2,7 @@
 
 > *The strategist in the command tent. A modular decision-support system for daily order planning. (For fully automated execution, see `quant-hanxin`)*
 
-每日開盤前一次頻率的「交易掛單決策支援系統」，首個策略模組為 **波動率自適應網格（VAG Grid）**。
+每日一次頻率的「交易掛單決策支援系統」（建議於美股盤後結束後的全市場維護休市 1 小時視窗 **20:00–21:00 ET**，即台灣冬令 **09:00–10:00** / 夏令 **08:00–09:00** 進行結算、補登成交與重掛新單），首個策略模組為 **波動率自適應網格（VAG Grid）**。
 
 ## 規格與文件
 
