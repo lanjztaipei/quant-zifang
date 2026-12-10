@@ -75,26 +75,128 @@ def test_gc01_new_position_n10() -> None:
     assert lot0.sell_shares == 0
     assert lot0.reverse_buy is None
 
-    # All 10 future grid levels: (j, P_j, P_j_max, Q_j, cum_invest, TP_j, retain_j, sell_j)
+    # All 10 future grid levels:
+    # (j, P_j, P_j_max, P_j_stop_limit, Q_j, cum_invest, TP_j, retain_j, sell_j)
     expected_grid = [
-        (1, Decimal("98.50"), Decimal("98.75"), 3, Decimal("3295.87"), Decimal("99.73"), 0, 3),
-        (2, Decimal("97.02"), Decimal("97.26"), 5, Decimal("3781.58"), Decimal("98.23"), 0, 5),
-        (3, Decimal("95.57"), Decimal("95.81"), 5, Decimal("4260.02"), Decimal("96.76"), 0, 5),
-        (4, Decimal("94.13"), Decimal("94.37"), 6, Decimal("4825.51"), Decimal("95.31"), 0, 6),
-        (5, Decimal("92.72"), Decimal("92.95"), 7, Decimal("5475.36"), Decimal("93.88"), 0, 7),
-        (6, Decimal("91.33"), Decimal("91.56"), 7, Decimal("6115.47"), Decimal("92.47"), 0, 7),
-        (7, Decimal("89.96"), Decimal("90.18"), 9, Decimal("6926.12"), Decimal("91.08"), 0, 9),
-        (8, Decimal("88.61"), Decimal("88.83"), 10, Decimal("7813.33"), Decimal("89.72"), 0, 10),
-        (9, Decimal("87.28"), Decimal("87.50"), 12, Decimal("8862.00"), Decimal("88.37"), 0, 12),
-        (10, Decimal("85.97"), Decimal("86.18"), 13, Decimal("9981.01"), Decimal("87.04"), 0, 13),
+        (
+            1,
+            Decimal("98.50"),
+            Decimal("98.75"),
+            Decimal("99.00"),
+            3,
+            Decimal("3295.87"),
+            Decimal("99.73"),
+            0,
+            3,
+        ),
+        (
+            2,
+            Decimal("97.02"),
+            Decimal("97.26"),
+            Decimal("97.50"),
+            5,
+            Decimal("3781.58"),
+            Decimal("98.23"),
+            0,
+            5,
+        ),
+        (
+            3,
+            Decimal("95.57"),
+            Decimal("95.81"),
+            Decimal("96.05"),
+            5,
+            Decimal("4260.02"),
+            Decimal("96.76"),
+            0,
+            5,
+        ),
+        (
+            4,
+            Decimal("94.13"),
+            Decimal("94.37"),
+            Decimal("94.61"),
+            6,
+            Decimal("4825.51"),
+            Decimal("95.31"),
+            0,
+            6,
+        ),
+        (
+            5,
+            Decimal("92.72"),
+            Decimal("92.95"),
+            Decimal("93.18"),
+            7,
+            Decimal("5475.36"),
+            Decimal("93.88"),
+            0,
+            7,
+        ),
+        (
+            6,
+            Decimal("91.33"),
+            Decimal("91.56"),
+            Decimal("91.79"),
+            7,
+            Decimal("6115.47"),
+            Decimal("92.47"),
+            0,
+            7,
+        ),
+        (
+            7,
+            Decimal("89.96"),
+            Decimal("90.18"),
+            Decimal("90.41"),
+            9,
+            Decimal("6926.12"),
+            Decimal("91.08"),
+            0,
+            9,
+        ),
+        (
+            8,
+            Decimal("88.61"),
+            Decimal("88.83"),
+            Decimal("89.05"),
+            10,
+            Decimal("7813.33"),
+            Decimal("89.72"),
+            0,
+            10,
+        ),
+        (
+            9,
+            Decimal("87.28"),
+            Decimal("87.50"),
+            Decimal("87.72"),
+            12,
+            Decimal("8862.00"),
+            Decimal("88.37"),
+            0,
+            12,
+        ),
+        (
+            10,
+            Decimal("85.97"),
+            Decimal("86.18"),
+            Decimal("86.40"),
+            13,
+            Decimal("9981.01"),
+            Decimal("87.04"),
+            0,
+            13,
+        ),
     ]
     assert len(res.future_grid) == len(expected_grid)
     for lvl, exp in zip(res.future_grid, expected_grid, strict=True):
-        j, p_j, p_j_max, q_j, cum, tp_j, ret_j, sell_j = exp
+        j, p_j, p_j_max, p_j_stop_limit, q_j, cum, tp_j, ret_j, sell_j = exp
         assert lvl.j == j
         assert lvl.P_j == p_j
         assert lvl.buy_trail_pct == Decimal("0.002500")
         assert lvl.P_j_max == p_j_max
+        assert lvl.P_j_stop_limit == p_j_stop_limit
         assert lvl.Q_j == q_j
         assert lvl.cum_invest == cum
         assert lvl.TP_j == tp_j
@@ -270,6 +372,7 @@ def test_gc04_rebalance_bankers_rounding_and_bidirectional_orders() -> None:
     assert grid_lot.reverse_buy.buy_trigger_price == Decimal("95.48")
     assert grid_lot.reverse_buy.buy_trail_pct == Decimal("0.004000")
     assert grid_lot.reverse_buy.buy_max_price == Decimal("95.86")
+    assert grid_lot.reverse_buy.buy_stop_limit_price == Decimal("96.24")
     assert grid_lot.reverse_buy.shares == 25
 
     # Future grid L2 (fixed anchor 100.00, m=1 -> j=2): 100 * 0.97^2 = 94.09
@@ -278,6 +381,7 @@ def test_gc04_rebalance_bankers_rounding_and_bidirectional_orders() -> None:
     assert lvl2.j == 2
     assert lvl2.P_j == Decimal("94.09")
     assert lvl2.P_j_max == Decimal("94.47")
+    assert lvl2.P_j_stop_limit == Decimal("94.85")
     assert lvl2.Q_j == 48
     assert lvl2.cum_invest == Decimal("9937.85")
     assert lvl2.TP_j == Decimal("95.97")
@@ -936,3 +1040,91 @@ def test_rebalance_grid_only_without_base_uses_initial_price_anchor() -> None:
     assert res.dashboard.P_anchor == Decimal("100.00")
     assert [lvl.j for lvl in res.future_grid] == [2, 3]
     assert [lvl.P_j for lvl in res.future_grid] == [Decimal("94.09"), Decimal("91.27")]
+
+
+def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() -> None:
+    # Verify stop limit price = round_price(max_price * (1 + y)) using rounded max_price.
+    # For initial_price=100.00, x=0.03 (P_1=97.00), y=0.0045:
+    # P_j_max = round_price(97.00 * 1.0045) = round_price(97.4365) = 97.44
+    # From rounded P_j_max: round_price(97.44 * 1.0045) = round_price(97.87848) = 97.88
+    # (Whereas unrounded 97.00 * 1.0045^2 = 97.87496425 would round to 97.87.)
+    res_rounded_chain = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("100.00"),
+            P0=Decimal("0.30"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("0.6"),
+            atr_14_pct=Decimal("0.045"),
+            atr_50_pct=Decimal("0.05"),
+        )
+    )
+    assert res_rounded_chain.params_summary.y == Decimal("0.004500")
+    lvl1 = res_rounded_chain.future_grid[0]
+    assert lvl1.P_j == Decimal("97.00")
+    assert lvl1.P_j_max == Decimal("97.44")
+    assert lvl1.P_j_stop_limit == Decimal("97.88")
+
+    res = compute_strategy(
+        StrategyInput(
+            symbol="NVDA",
+            B=Decimal("8500"),
+            initial_price=Decimal("134.39"),
+            P0=Decimal("0.30"),
+            a=Decimal("0.6"),
+            b=Decimal("0.1"),
+            c=Decimal("0.5"),
+            K=Decimal("6"),
+            atr_14_pct=Decimal("0.085085"),
+            atr_50_pct=Decimal("0.068424"),
+            holdings=(
+                HoldingLotInput(id="base-1", type="base", price=Decimal("134.39"), shares=19),
+                HoldingLotInput(id="grid-1", type="grid", price=Decimal("128.57"), shares=2),
+            ),
+        )
+    )
+    # y = round_trail_pct(0.1 * 0.085085) = 0.0085
+    assert res.params_summary.y == Decimal("0.008500")
+    grid_lot = res.holdings[1]
+    assert grid_lot.reverse_buy is not None
+    # buy_trigger = 127.20, buy_max = round(127.20 * 1.0085) = 128.28,
+    # buy_stop_limit = round(128.28 * 1.0085) = round(129.37038) = 129.37
+    assert grid_lot.reverse_buy.buy_max_price == Decimal("128.28")
+    assert grid_lot.reverse_buy.buy_stop_limit_price == Decimal("129.37")
+
+    # Future grid j=2: P_j=121.02, P_j_max=round(121.02 * 1.0085)=122.05,
+    # P_j_stop_limit=round(122.05 * 1.0085)=round(123.087425)=123.09
+    lvl2 = res.future_grid[0]
+    assert lvl2.j == 2
+    assert lvl2.P_j == Decimal("121.02")
+    assert lvl2.P_j_max == Decimal("122.05")
+    assert lvl2.P_j_stop_limit == Decimal("123.09")
+
+    # Zero trail buffer (b=0 -> y=0): stop limit equals max price equals trigger price
+    res_zero_y = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            B=Decimal("10000"),
+            initial_price=Decimal("100"),
+            P0=Decimal("0.3"),
+            a=Decimal("0.6"),
+            b=Decimal("0"),
+            c=Decimal("0.5"),
+            K=Decimal("1.2"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+            holdings=(
+                HoldingLotInput(id="base-1", type="base", price=Decimal("100"), shares=30),
+                HoldingLotInput(id="grid-1", type="grid", price=Decimal("97"), shares=25),
+            ),
+        )
+    )
+    assert res_zero_y.params_summary.y == Decimal("0.000000")
+    rev_buy = res_zero_y.holdings[1].reverse_buy
+    assert rev_buy is not None
+    assert rev_buy.buy_stop_limit_price == rev_buy.buy_max_price == rev_buy.buy_trigger_price
+    lvl_zero = res_zero_y.future_grid[0]
+    assert lvl_zero.P_j_stop_limit == lvl_zero.P_j_max == lvl_zero.P_j

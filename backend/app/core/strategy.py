@@ -70,6 +70,7 @@ class ReverseBuyOrder:
     buy_trigger_price: Decimal
     buy_trail_pct: Decimal
     buy_max_price: Decimal
+    buy_stop_limit_price: Decimal
     shares: int
 
 
@@ -107,6 +108,7 @@ class FutureGridLevel:
     P_j: Decimal
     buy_trail_pct: Decimal
     P_j_max: Decimal
+    P_j_stop_limit: Decimal
     Q_j: int
     cum_invest: Decimal
     TP_j: Decimal
@@ -353,6 +355,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
             m = sum(1 for lot in inp.holdings if lot.type == "grid")
             effective_lots = list(inp.holdings)
 
+        one_plus_y = ONE + y
         one_minus_half_y = ONE - HALF * y
 
         # Computed lots (parent TP sell order + reverse buy child order).
@@ -398,7 +401,8 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
             sell_shares = lot.shares - retain_shares
             running_pool = pool_avail - Decimal(retain_shares) * tp_est
             buy_trigger = round_price(tp * (ONE - x))
-            buy_max = round_price(buy_trigger * (ONE + y))
+            buy_max = round_price(buy_trigger * one_plus_y)
+            buy_stop_limit = round_price(buy_max * one_plus_y)
             computed_by_index[idx] = ComputedLot(
                 id=lot.id,
                 type="grid",
@@ -417,6 +421,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
                     buy_trigger_price=buy_trigger,
                     buy_trail_pct=y_rounded,
                     buy_max_price=buy_max,
+                    buy_stop_limit_price=buy_stop_limit,
                     shares=sell_shares,
                 ),
             )
@@ -452,7 +457,6 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
             r_new = (b_eff / c_now) ** (ONE / Decimal(n_rem)) - ONE
             cum_e = ZERO
             one_minus_x = ONE - x
-            one_plus_y = ONE + y
             one_plus_half_y = ONE + HALF * y
             one_plus_z = ONE + z
             one_plus_r = ONE + r_new
@@ -461,6 +465,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
                 j = m + step
                 p_j = round_price(p_anchor * (one_minus_x**j))
                 p_j_max = round_price(p_j * one_plus_y)
+                p_j_stop_limit = round_price(p_j_max * one_plus_y)
                 c_theo_j = b_eff if step == n_rem else c_now * (one_plus_r**step)
                 budget_j = c_theo_j - (c_now + cum_e)
                 denom = p_j * one_plus_y
@@ -484,6 +489,7 @@ def compute_strategy(inp: StrategyInput) -> StrategyResult:
                         P_j=p_j,
                         buy_trail_pct=y_rounded,
                         P_j_max=p_j_max,
+                        P_j_stop_limit=p_j_stop_limit,
                         Q_j=q_j,
                         cum_invest=cum_invest,
                         TP_j=tp_j,

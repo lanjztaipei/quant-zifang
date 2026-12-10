@@ -84,7 +84,9 @@ def test_calculator_compute_outputs_decimal_strings_gc01(make_client) -> None:
     assert body["dashboard"]["avg_cost"] == "100.00"
     assert body["future_grid"][0]["P_j"] == "98.50"
     assert body["future_grid"][0]["P_j_max"] == "98.75"
+    assert body["future_grid"][0]["P_j_stop_limit"] == "99.00"
     assert body["future_grid"][0]["cum_invest"] == "3295.87"
+    assert body["future_grid"][9]["P_j_stop_limit"] == "86.40"
     assert body["future_grid"][9]["cum_invest"] == "9981.01"
 
 
@@ -116,10 +118,13 @@ def test_calculator_compute_rounds_trail_buffer_y_to_two_pct_decimals(make_clien
     assert body["dashboard"]["P_anchor"] == "1000.00"
     assert body["holdings"][1]["tp_trail_pct"] == "0.002600"
     assert body["holdings"][1]["reverse_buy"]["buy_trail_pct"] == "0.002600"
+    assert body["holdings"][1]["reverse_buy"]["buy_max_price"] == "955.46"
+    assert body["holdings"][1]["reverse_buy"]["buy_stop_limit_price"] == "957.94"
     assert body["future_grid"][0]["j"] == 2
     assert body["future_grid"][0]["buy_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["reverse_sell"]["sell_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["P_j_max"] == "943.35"
+    assert body["future_grid"][0]["P_j_stop_limit"] == "945.80"
 
 
 def test_calculator_compute_cumulative_post_retain_pool_in_api_response(make_client) -> None:

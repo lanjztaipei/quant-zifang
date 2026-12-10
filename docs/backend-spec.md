@@ -102,7 +102,8 @@
   - 反向回補買入子單 `reverse_buy`：
     - `buy_trigger_price = round_price(TP × (1 − x))`
     - `buy_trail_pct = round_ratio(y)`
-    - `buy_max_price = round_price(buy_trigger_price × (1 + y))`
+    - `buy_max_price = round_price(buy_trigger_price × (1 + y))`（最高買入價／止損價）
+    - `buy_stop_limit_price = round_price(buy_max_price × (1 + y))`（止損限價）
     - `shares = sell_shares`
 
 ### 3.5 邊界條件與未來加碼網格（固定刻度 `j = m + 1…N`）
@@ -114,7 +115,7 @@
 - 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生剩餘 `s = 1…N_rem` 步，對應固定座標系的絕對網格層數 `j = m + s`（即第 `m + 1` 層至第 `N` 層；新建倉 `m = 0` 時為 `1…N`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
   1. `r_new = (B_eff / C_now)^(1 / N_rem) − 1`
   2. `P_j = round_price(P_anchor × (1 − x)^j)`（後續計算一律採用捨入後的 `P_j`）
-  3. `buy_trail_pct = round_ratio(y)`、`P_j_max = round_price(P_j × (1 + y))`
+  3. `buy_trail_pct = round_ratio(y)`、`P_j_max = round_price(P_j × (1 + y))`（最高買入價／止損價）、`P_j_stop_limit = round_price(P_j_max × (1 + y))`（止損限價）
   4. `C_theo(s) = C_now × (1 + r_new)^s`；最後一層（`s = N_rem`，即 `j = N`）直接設為 `B_eff`
   5. `Budget_j = C_theo(s) − (C_now + Σ_{k=m+1}^{j−1} E_k)`，其中 `E_k = Q_k × P_k × (1 + 0.5y)`
   6. `Q_j = max(0, ⌊Budget_j / (P_j × (1 + y))⌋)`（`Q_j = 0` 的層照常輸出）
@@ -193,3 +194,8 @@
   - **決定**：
     1. `get_latest_closed_session(now)` 改以 `session_close + 4 小時`（`AFTER_HOURS_DURATION`）判定該交易日已完全收盤：一般交易日為 **20:00 ET**，提前收盤日（13:00 ET）為 **17:00 ET**。
     2. 每日固定作業（結算 `/settle`、補登成交、重掛新單）統一安排於 **20:00–21:00 ET** 全市場維護休市 1 小時（台灣冬令 **09:00–10:00** / 夏令 **08:00–09:00**），此時 16:00 ET 正規盤收盤價與 ATR 已穩定且盤後交易完全結束。
+- **2026-12-10 買入單新增止損限價欄位（`P_j_stop_limit`、`buy_stop_limit_price`）**：
+  - **背景**：實務上於 IBKR 掛止損限價買單（`STP LMT`）時，除觸發價與最高買入價（止損價）外，亦須填入止損限價以保留成交緩衝。
+  - **決定**：
+    1. `FutureGridLevel` 新增 `P_j_stop_limit = round_price(P_j_max × (1 + y))`，`ReverseBuyOrder` 新增 `buy_stop_limit_price = round_price(buy_max_price × (1 + y))`。
+    2. 以捨入後的最高買入價（止損價）再乘以 `1 + y` 並以銀行家捨入取至小數第 2 位，與系統既有由上游捨入掛單價推導下游價格的規則一致；不影響原有股數配置 `Q_j` 與累計投入估算。

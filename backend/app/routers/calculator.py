@@ -105,6 +105,7 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                         buy_trigger_price=fmt_price(lot.reverse_buy.buy_trigger_price),
                         buy_trail_pct=fmt_ratio(lot.reverse_buy.buy_trail_pct),
                         buy_max_price=fmt_price(lot.reverse_buy.buy_max_price),
+                        buy_stop_limit_price=fmt_price(lot.reverse_buy.buy_stop_limit_price),
                         shares=lot.reverse_buy.shares,
                     )
                     if lot.reverse_buy is not None
@@ -119,6 +120,7 @@ def calculator_compute(payload: CalculatorComputeRequest) -> CalculatorComputeRe
                 P_j=fmt_price(lvl.P_j),
                 buy_trail_pct=fmt_ratio(lvl.buy_trail_pct),
                 P_j_max=fmt_price(lvl.P_j_max),
+                P_j_stop_limit=fmt_price(lvl.P_j_stop_limit),
                 Q_j=lvl.Q_j,
                 cum_invest=fmt_price(lvl.cum_invest),
                 TP_j=fmt_price(lvl.TP_j),
