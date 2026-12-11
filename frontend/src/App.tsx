@@ -2,6 +2,7 @@ import { AppShell } from "./components/layout/AppShell";
 import { AppProvider } from "./context/AppContext";
 import { useApp } from "./context/useApp";
 import { CalculatorPage } from "./pages/CalculatorPage";
+import { HoldingsPage } from "./pages/HoldingsPage";
 import { PhasePlaceholderPage } from "./pages/PhasePlaceholderPage";
 
 function AppContent() {
@@ -11,6 +12,8 @@ function AppContent() {
     <AppShell>
       {activeTab === "calculator" ? (
         <CalculatorPage />
+      ) : activeTab === "holdings" ? (
+        <HoldingsPage />
       ) : (
         <PhasePlaceholderPage tab={activeTab} />
       )}
