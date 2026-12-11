@@ -15,3 +15,7 @@ backend/.pytest_cache/
 *.lock
 !uv.lock
 TODO.md
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
