@@ -6,12 +6,30 @@ import {
   formatPrice,
   formatShares,
 } from "../../utils/format";
+import { getFutureGridCandidateKey } from "../../utils/orderMapper";
 
 export interface FutureGridTableProps {
   levels: FutureGridLevel[];
+  selectedKeys?: ReadonlySet<string>;
+  onToggleKey?: (key: string) => void;
+  onToggleKeys?: (keys: string[], checked: boolean) => void;
 }
 
-export function FutureGridTable({ levels }: FutureGridTableProps) {
+export function FutureGridTable({
+  levels,
+  selectedKeys,
+  onToggleKey,
+  onToggleKeys,
+}: FutureGridTableProps) {
+  const selectableKeys = levels
+    .map((level) => getFutureGridCandidateKey(level))
+    .filter((key): key is string => key !== null);
+  const selectionEnabled =
+    selectedKeys !== undefined && onToggleKey !== undefined;
+  const allChecked =
+    selectionEnabled &&
+    selectableKeys.length > 0 &&
+    selectableKeys.every((key) => selectedKeys.has(key));
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
@@ -40,6 +58,20 @@ export function FutureGridTable({ levels }: FutureGridTableProps) {
           <table className="w-full min-w-[980px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                {selectionEnabled && (
+                  <th className="w-10 px-3 py-3 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="全選未來網格掛單"
+                      disabled={selectableKeys.length === 0}
+                      checked={allChecked}
+                      onChange={(e) =>
+                        onToggleKeys?.(selectableKeys, e.target.checked)
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 disabled:opacity-30"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3">層數</th>
                 <th className="px-3 py-3 text-right">買入觸發價</th>
                 <th className="px-3 py-3 text-right">追蹤 / 止損 / 限價</th>
@@ -53,17 +85,37 @@ export function FutureGridTable({ levels }: FutureGridTableProps) {
             <tbody className="divide-y divide-slate-100">
               {levels.map((row) => {
                 const isZeroShares = row.buy_shares === 0;
+                const candidateKey = getFutureGridCandidateKey(row);
+                const isSelected =
+                  candidateKey !== null && (selectedKeys?.has(candidateKey) ?? false);
                 return (
                   <tr
                     key={row.level}
                     className={`transition-colors ${
-                      row.breached
-                        ? "bg-amber-50/50 hover:bg-amber-50/80"
-                        : isZeroShares
-                          ? "bg-slate-50/40 text-slate-400"
-                          : "hover:bg-slate-50/70"
+                      isSelected
+                        ? "bg-sky-50/70"
+                        : row.breached
+                          ? "bg-amber-50/50 hover:bg-amber-50/80"
+                          : isZeroShares
+                            ? "bg-slate-50/40 text-slate-400"
+                            : "hover:bg-slate-50/70"
                     }`}
                   >
+                    {selectionEnabled && (
+                      <td className="px-3 py-3 text-center">
+                        {candidateKey ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`勾選網格 L${row.level}`}
+                            checked={isSelected}
+                            onChange={() => onToggleKey(candidateKey)}
+                            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                          />
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
