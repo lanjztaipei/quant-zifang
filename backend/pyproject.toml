@@ -47,6 +47,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "tests"]
+known-third-party = ["alembic"]
 
 [tool.ruff.format]
 line-ending = "lf"
