@@ -3,7 +3,7 @@ import { AppProvider } from "./context/AppContext";
 import { useApp } from "./context/useApp";
 import { CalculatorPage } from "./pages/CalculatorPage";
 import { HoldingsPage } from "./pages/HoldingsPage";
-import { PhasePlaceholderPage } from "./pages/PhasePlaceholderPage";
+import { OrdersPage } from "./pages/OrdersPage";
 
 function AppContent() {
   const { activeTab } = useApp();
@@ -15,7 +15,7 @@ function AppContent() {
       ) : activeTab === "holdings" ? (
         <HoldingsPage />
       ) : (
-        <PhasePlaceholderPage tab={activeTab} />
+        <OrdersPage />
       )}
     </AppShell>
   );

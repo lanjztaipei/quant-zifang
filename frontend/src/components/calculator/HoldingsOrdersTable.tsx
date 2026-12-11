@@ -7,16 +7,32 @@ import {
   formatPrice,
   formatShares,
 } from "../../utils/format";
+import { getHoldingCandidateKey } from "../../utils/orderMapper";
 
 export interface HoldingsOrdersTableProps {
   holdings: ComputedLot[];
   mode: StrategyMode;
+  selectedKeys?: ReadonlySet<string>;
+  onToggleKey?: (key: string) => void;
+  onToggleKeys?: (keys: string[], checked: boolean) => void;
 }
 
 export function HoldingsOrdersTable({
   holdings,
   mode,
+  selectedKeys,
+  onToggleKey,
+  onToggleKeys,
 }: HoldingsOrdersTableProps) {
+  const selectableKeys = holdings
+    .map((lot, idx) => getHoldingCandidateKey(lot, idx, mode))
+    .filter((key): key is string => key !== null);
+  const selectionEnabled =
+    selectedKeys !== undefined && onToggleKey !== undefined;
+  const allChecked =
+    selectionEnabled &&
+    selectableKeys.length > 0 &&
+    selectableKeys.every((key) => selectedKeys.has(key));
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
@@ -47,6 +63,20 @@ export function HoldingsOrdersTable({
           <table className="w-full min-w-[920px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                {selectionEnabled && (
+                  <th className="w-10 px-3 py-3 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="全選既有持股掛單"
+                      disabled={selectableKeys.length === 0}
+                      checked={allChecked}
+                      onChange={(e) =>
+                        onToggleKeys?.(selectableKeys, e.target.checked)
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 disabled:opacity-30"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3">類型 / 備註</th>
                 <th className="px-3 py-3 text-right">成交價</th>
                 <th className="px-3 py-3 text-right">持股數</th>
@@ -63,12 +93,32 @@ export function HoldingsOrdersTable({
               {holdings.map((lot, idx) => {
                 const cost = new Decimal(lot.price).times(lot.shares).toFixed(2);
                 const isBase = lot.type === "base";
+                const candidateKey = getHoldingCandidateKey(lot, idx, mode);
+                const isSelected =
+                  candidateKey !== null && (selectedKeys?.has(candidateKey) ?? false);
 
                 return (
                   <tr
                     key={lot.id ?? `${lot.type}-${idx}`}
-                    className="transition-colors hover:bg-slate-50/70"
+                    className={`transition-colors ${
+                      isSelected ? "bg-sky-50/60" : "hover:bg-slate-50/70"
+                    }`}
                   >
+                    {selectionEnabled && (
+                      <td className="px-3 py-3 text-center">
+                        {candidateKey ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`勾選 ${lot.note || lot.type}`}
+                            checked={isSelected}
+                            onChange={() => onToggleKey(candidateKey)}
+                            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                          />
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span

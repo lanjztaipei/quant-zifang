@@ -11,6 +11,7 @@ import { FutureGridTable } from "../components/calculator/FutureGridTable";
 import { GridLadderChart } from "../components/calculator/GridLadderChart";
 import { HoldingsOrdersTable } from "../components/calculator/HoldingsOrdersTable";
 import { KpiSummaryCards } from "../components/calculator/KpiSummaryCards";
+import { QueueSelectionBar } from "../components/calculator/QueueSelectionBar";
 import { StrategyParamsForm } from "../components/calculator/StrategyParamsForm";
 import { SymbolMarketBar } from "../components/calculator/SymbolMarketBar";
 import { useApp } from "../context/useApp";
@@ -35,9 +36,11 @@ export function CalculatorPage() {
     symbols,
     activeSymbol,
     setActiveSymbol,
+    setActiveTab,
     sessionVersion,
     bootstrapLoading,
     refreshSymbols,
+    refreshOrderBadge,
     notify,
   } = useApp();
 
@@ -58,6 +61,9 @@ export function CalculatorPage() {
   }>({ source: null, date: null });
 
   const [result, setResult] = useState<CalculatorComputeResponse | null>(null);
+  const [selectedOrderKeys, setSelectedOrderKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [computing, setComputing] = useState(false);
   const [computeError, setComputeError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -148,6 +154,31 @@ export function CalculatorPage() {
         const res = await computeStrategy(request, controller.signal);
         if (!controller.signal.aborted) {
           setResult(res);
+          setSelectedOrderKeys((prev) => {
+            if (prev.size === 0) return prev;
+            const nextValid = new Set<string>();
+            if (res.mode === "new") {
+              if (res.holdings.some((lot) => lot.type === "base" && lot.shares >= 1)) {
+                nextValid.add("initial-base");
+              }
+            } else {
+              res.holdings.forEach((lot, idx) => {
+                if (lot.type === "grid" && lot.sell_shares >= 1 && lot.take_profit_price) {
+                  nextValid.add(`holding-tp-${lot.id ?? idx}`);
+                }
+              });
+            }
+            res.future_grid.forEach((lvl) => {
+              if (lvl.buy_shares >= 1) {
+                nextValid.add(`future-grid-L${lvl.level}`);
+              }
+            });
+            const pruned = new Set<string>();
+            prev.forEach((key) => {
+              if (nextValid.has(key)) pruned.add(key);
+            });
+            return pruned;
+          });
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
@@ -338,6 +369,45 @@ export function CalculatorPage() {
     }
   }, [form, atrMeta, refreshSymbols, notify]);
 
+  const handleToggleOrderKey = useCallback((key: string) => {
+    setSelectedOrderKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleOrderKeys = useCallback((keys: string[], checked: boolean) => {
+    setSelectedOrderKeys((prev) => {
+      const next = new Set(prev);
+      for (const key of keys) {
+        if (checked) {
+          next.add(key);
+        } else {
+          next.delete(key);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOrdersQueued = useCallback(
+    async (count: number) => {
+      await refreshOrderBadge();
+      notify(
+        "success",
+        `已加入 ${count} 筆委託至審查佇列`,
+        "已為您切換至「下單審查佇列」進行最終覆核與確認送出。",
+      );
+      setActiveTab("orders");
+    },
+    [refreshOrderBadge, notify, setActiveTab],
+  );
+
   const isSavedSymbol = symbols.includes(form.symbol.trim().toUpperCase());
 
   return (
@@ -396,11 +466,28 @@ export function CalculatorPage() {
                 result={result}
                 currentPrice={form.current_price.trim() || null}
               />
+              <QueueSelectionBar
+                result={result}
+                selectedKeys={selectedOrderKeys}
+                onSelectAll={(keys) => setSelectedOrderKeys(new Set(keys))}
+                onClearSelection={() => setSelectedOrderKeys(new Set())}
+                onQueued={(count) => {
+                  void handleOrdersQueued(count);
+                }}
+              />
               <HoldingsOrdersTable
                 holdings={result.holdings}
                 mode={result.mode}
+                selectedKeys={selectedOrderKeys}
+                onToggleKey={handleToggleOrderKey}
+                onToggleKeys={handleToggleOrderKeys}
               />
-              <FutureGridTable levels={result.future_grid} />
+              <FutureGridTable
+                levels={result.future_grid}
+                selectedKeys={selectedOrderKeys}
+                onToggleKey={handleToggleOrderKey}
+                onToggleKeys={handleToggleOrderKeys}
+              />
             </>
           ) : (
             <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-2xs">
