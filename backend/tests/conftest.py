@@ -19,6 +19,7 @@ from app.config import AppMode, EnvName, Settings
 from app.core.atr import OHLCBar
 from app.db.session import create_db_engine, create_session_factory
 from app.main import create_app
+from app.providers.base import MarketDataFetcher
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -51,7 +52,7 @@ class ClientFactory(Protocol):
         self,
         *,
         clock: FixedClock | None = None,
-        fetcher: FakeMarketDataFetcher | None = None,
+        fetcher: MarketDataFetcher | None = None,
         cors_origins: tuple[str, ...] = ("http://localhost:5173",),
         app_mode: AppMode = "self_hosted",
         env: EnvName = "dev",
@@ -106,7 +107,7 @@ def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
         def _factory(
             *,
             clock: FixedClock | None = None,
-            fetcher: FakeMarketDataFetcher | None = None,
+            fetcher: MarketDataFetcher | None = None,
             cors_origins: tuple[str, ...] = ("http://localhost:5173",),
             app_mode: AppMode = "self_hosted",
             env: EnvName = "dev",

@@ -18,6 +18,7 @@ from app.core.errors import DomainError
 from app.db.session import create_db_engine, create_session_factory
 from app.dependencies import set_demo_session_cookie
 from app.providers.base import Clock, MarketDataFetcher, SystemClock
+from app.providers.demo_snapshots import DemoSnapshotFetcher
 from app.providers.yfinance_provider import (
     MarketDataProvider,
     YFinanceFetcher,
@@ -62,6 +63,7 @@ def create_app(
     settings: Settings | None = None,
     clock: Clock | None = None,
     fetcher: MarketDataFetcher | None = None,
+    fallback_fetcher: MarketDataFetcher | None = None,
     engine: Engine | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings.from_env()
@@ -80,6 +82,10 @@ def create_app(
         session_factory = create_session_factory(active_engine)
         atr_cache_repo = SqlAlchemyAtrCacheStore(session_factory)
 
+        active_fallback_fetcher: MarketDataFetcher | None = fallback_fetcher
+        if active_fallback_fetcher is None and resolved_settings.app_mode == "demo":
+            active_fallback_fetcher = DemoSnapshotFetcher()
+
         app_instance.state.settings = resolved_settings
         app_instance.state.db_engine = active_engine
         app_instance.state.db_session_factory = session_factory
@@ -88,6 +94,7 @@ def create_app(
             fetcher=active_fetcher,
             cache_repo=atr_cache_repo,
             clock=active_clock,
+            fallback_fetcher=active_fallback_fetcher,
         )
         app_instance.state.demo_session_manager = SqlAlchemyDemoSessionManager(
             session_factory,
