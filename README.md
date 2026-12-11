@@ -14,16 +14,19 @@
 docs/
 └── backend-spec.md      # 現行後端規格與設計決策紀錄（Single Source of Truth）
 backend/
+├── alembic/             # Alembic 資料庫版本化遷移（0001_initial_schema.py）
 ├── app/
 │   ├── core/            # 純函式策略核心（Decimal prec=40、XNYS 日曆、Wilder ATR、VAG Grid 與結算運算）
-│   ├── providers/       # 行情介面、yfinance 抓取器與 ATR 快取（data/atr_cache.json）
-│   ├── storage/         # filelock + 原子寫入 JSON 持久化（data/holdings.json）
+│   ├── db/              # SQLAlchemy 2.0 Typed ORM（PostgreSQL NUMERIC）與連線池
+│   ├── providers/       # 行情介面、yfinance 抓取器與 Demo 歷史 OHLC 降級快照
+│   ├── storage/         # PostgreSQL 持股、全域 ATR 快取與 Demo Session 隔離／TTL 清理
+│   ├── brokers/         # 全 async BrokerAdapter Protocol 與 MockBrokerAdapter（父子單與冪等送單）
 │   ├── schemas/         # FastAPI Pydantic 請求/回應模型（Decimal 一律字串輸出）
-│   ├── routers/         # /api/v1/market、/api/v1/calculator、/api/v1/holdings
-│   ├── config.py        # pydantic-settings 環境設定（ENV、LOG_LEVEL、DATA_DIR、CORS_ORIGINS，支援 .env）
-│   ├── dependencies.py  # FastAPI 依賴注入
+│   ├── routers/         # /api/v1/meta、/demo/reset、/market、/calculator、/holdings、/orders
+│   ├── config.py        # pydantic-settings 環境設定（ENV、APP_MODE、DATABASE_URL、CORS_ORIGINS 等）
+│   ├── dependencies.py  # FastAPI Request-scoped 依賴注入（session_id 隔離）
 │   └── main.py          # FastAPI 應用工廠、lifespan 生命週期、CORS 與統一錯誤處理
-├── tests/               # pytest 全 mock 測試（涵蓋所有黃金案例與 API 守衛）
+├── tests/               # pytest 測試（PostgreSQL 實測 + 行情全 mock，涵蓋黃金案例與 API 守衛）
 ├── .python-version      # 鎖定 Python 版本（3.12）
 ├── pyproject.toml       # 專案依賴、dev 依賴與 pytest 設定（單一真相來源）
 └── uv.lock              # 精確套件版本鎖定檔
@@ -51,7 +54,20 @@ uv run --project backend pre-commit install
 
 之後每次 `git commit` 都會在 1～2 秒內自動執行 `ruff` 檢查排版與基本檔案防呆（YAML/TOML/JSON 語法、誤提交私鑰或大檔等）。
 
-### 2. 啟動後端服務（Uvicorn）
+### 2. 啟動本機 PostgreSQL 與執行 Alembic 遷移
+
+```powershell
+# 啟動本機開發用 PostgreSQL 16 容器
+docker run -d --name quant-zifang-pg-dev `
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=quant_zifang `
+  -p 127.0.0.1:5432:5432 postgres:16-alpine
+
+# 執行版本化 Schema Migration
+cd backend
+uv run alembic upgrade head
+```
+
+### 3. 啟動後端服務（Uvicorn）
 
 ```powershell
 cd backend
@@ -72,19 +88,24 @@ Copy-Item .env.example .env
 
 ```powershell
 $env:ENV = "dev"
+$env:APP_MODE = "demo"   # 或 self_hosted
 $env:LOG_LEVEL = "INFO"
-$env:DATA_DIR = "data"
+$env:DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang"
 $env:CORS_ORIGINS = "http://localhost:3000,http://localhost:5173"
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 3. 執行測試與品質檢查（與 GitHub Actions CI 相同）
+### 4. 執行測試與品質檢查（與 GitHub Actions CI 相同）
 
 ```powershell
 cd backend
-uv run ruff check app tests
-uv run ruff format --check app tests
+uv run ruff check app tests alembic
+uv run ruff format --check app tests alembic
 uv run mypy app tests
+uv run alembic upgrade head
+uv run alembic downgrade base
+uv run alembic upgrade head
+uv run alembic check
 uv run pytest --cov=app -v
 uv run pip-audit --strict
 ```
@@ -93,9 +114,11 @@ uv run pip-audit --strict
 
 | Method | Path | 說明 |
 | --- | --- | --- |
-| `GET` | `/api/v1/market/{symbol}?force_refresh=false` | 取得最新已收盤交易日收盤價、ATR14%、ATR50% 與快取狀態 |
+| `GET` | `/api/v1/meta` | 取得目前執行模式（`demo \| self_hosted`）與券商狀態 |
+| `POST` | `/api/v1/demo/reset` | `demo` 模式專用：一鍵重置當前訪客範例持股與訂單 |
+| `GET` | `/api/v1/market/{symbol}?force_refresh=false` | 取得最新已收盤交易日收盤價、ATR14%、ATR50% 與快取／降級狀態 |
 | `POST` | `/api/v1/calculator/compute` | 無狀態試算策略參數、儀表板、既有持股子母單與未來網格表 |
-| `GET` | `/api/v1/holdings` | 列出所有已儲存的股票代號 |
+| `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存的股票代號 |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數與持股明細 |
 | `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（無持股時依 `initial_base_shares` 自動建立底倉） |
 | `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定與持股 |
@@ -103,3 +126,14 @@ uv run pip-audit --strict
 | `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股 |
 | `DELETE` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 刪除單筆持股 |
 | `POST` | `/api/v1/holdings/{symbol}/lots/{lot_id}/settle` | 停利結算 `grid` lot、滾動已實現獲利與少賣留股併入底倉 |
+| `GET` | `/api/v1/orders/broker/health` | 查詢券商適配器健康與模式狀態 |
+| `POST` | `/api/v1/orders/preview` | 預檢候選委託清單與預估金額（不寫庫） |
+| `POST` | `/api/v1/orders/queue` | 建立待審訂單佇列（支援父子單關聯） |
+| `POST` | `/api/v1/orders/review` | 將 `draft` 訂單移入 `pending_review` 待審清單 |
+| `POST` | `/api/v1/orders/submit` | 人工確認送單（含 `idempotency_key` 防重複送單） |
+| `GET` | `/api/v1/orders` | 查詢當前 Session 訂單列表（可篩選 `symbol`、`status`、`order_group_id`） |
+| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細與審計時間戳 |
+| `POST` | `/api/v1/orders/{order_id}/cancel` | 撤銷訂單 |
+| `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單 |
+| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬訂單成交 |
+| `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出訂單撤單 |

@@ -20,12 +20,15 @@
 - **統一錯誤格式**：HTTP 錯誤回應皆為 `{"code": "...", "message": "..."}`：
   - `422`：`VALIDATION_ERROR`
   - `404`：`NOT_FOUND`
-  - `409`：`BASE_LOT_EXISTS`
+  - `403`：`FORBIDDEN` / `DEMO_MODE_ONLY`（限 `demo` 模式的端點於 `self_hosted` 下呼叫時）
+  - `409`：`BASE_LOT_EXISTS` / `INVALID_ORDER_STATE` / `IDEMPOTENCY_CONFLICT`
+  - `503`：`MARKET_DATA_UNAVAILABLE`（上游行情抓取失敗且無降級快照可用時）
 - **策略警示格式**：`warnings: [{"code": "...", "message": "..."}]`（繁體中文）；同時命中多項時全數回傳，固定順序為 `NO_POSITION`、`BUDGET_EXHAUSTED`、`GRID_FULL`。
-- **持久化與環境設定**：
-  - 使用 `pydantic-settings`（`BaseSettings`）自動載入環境變數與 `.env`（系統環境變數優先，專案根目錄附 `.env.example` 範本）；支援 `ENV`（`dev | prod`，預設 `dev`）、`LOG_LEVEL`（`DEBUG | INFO | WARNING | ERROR | CRITICAL`，預設 `INFO`）、`DATA_DIR`（預設 `data/`）與 `CORS_ORIGINS`（逗號分隔 `http(s)://host[:port]`，禁止萬用字元 `*` 或結尾斜線，預設允許本機 `localhost` / `127.0.0.1` 的 `3000`、`5173`、`8000` 埠），並相容 `ZIFANG_*` 前綴別名。
-  - JSON 寫檔一律透過 `filelock` 加鎖並原子寫入（`JsonFileStore`）。
-  - 應用啟動元件初始化（日誌層級、資料目錄建立、Windows 非 ASCII `CURL_CA_BUNDLE` 檢查、`MarketDataProvider` 與 `JsonHoldingsStore` 建置）與優雅關閉皆統一透過 FastAPI `lifespan` 管理，避免在併發請求路徑中修改全域環境變數。
+- **持久化、雙執行模式與環境設定**：
+  - 使用 `pydantic-settings`（`BaseSettings`）自動載入環境變數與 `.env`（系統環境變數優先，專案根目錄附 `.env.example` 範本）；支援 `ENV`（`dev | prod`，預設 `dev`）、`APP_MODE`（`self_hosted | demo`，預設 `self_hosted`）、`LOG_LEVEL`（預設 `INFO`）、`DATABASE_URL`（PostgreSQL 連線字串，支援 `postgresql://`、`postgres://`、`postgresql+psycopg://` 與 Cloud SQL Unix Socket）、連線池參數（`DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`DB_POOL_TIMEOUT`、`DB_ECHO`）、Demo Session 參數（`DEMO_SESSION_TTL_HOURS`、`DEMO_COOKIE_NAME`）與 `CORS_ORIGINS`（逗號分隔 `http(s)://host[:port]`，禁止萬用字元 `*` 或結尾斜線），並相容 `ZIFANG_*` 前綴別名。
+  - **純 PostgreSQL + SQLAlchemy 2.0 + Alembic**：持股設定（`holdings`）、持股明細（`holding_lots`）、全域行情快取（`atr_cache`）、Demo 訪客工作階段（`demo_sessions`）、人工審查委託（`orders`）與送單冪等鍵（`order_submissions`）皆以 SQLAlchemy 2.0 Typed ORM 搭配 PostgreSQL 原生 `NUMERIC` 儲存（零 `FLOAT`），結構演進一律由 `backend/alembic/` 版本化管理（`alembic upgrade head`）。
+  - **Session 資料隔離與免登入 Demo**：`self_hosted` 模式固定使用 `session_id = "default"`；`demo` 模式透過同源 `HttpOnly Cookie`（`SameSite=Lax`、`prod` 啟用 `Secure`）為每位訪客建立獨立隔離空間（含 TTL 過期自動清理），首次造訪、Cookie 過期或資料庫查無時皆透明自動建立並預載 5 檔美股／ETF 範例持股（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`），絕不回 `404`。
+  - 應用啟動元件初始化（日誌層級、Windows 非 ASCII `CURL_CA_BUNDLE` 檢查、SQLAlchemy 連線池、`MarketDataProvider`、`SqlAlchemyDemoSessionManager` 與時鐘注入）與優雅關閉（`engine.dispose()`）統一透過 FastAPI `lifespan` 管理；`HoldingsRepository` 與 `BrokerAdapter` 皆為 Request-scoped `Depends` 依賴注入，不讓 ORM Model 或 SQL 洩漏至 Router 層。
 
 ---
 
@@ -36,14 +39,15 @@
    - 須滿足「現在時間 ≥ 該交易日正規收盤時間 + 4 小時（盤後交易結束）」才視為該交易日已完全收盤，否則回推至上一個已收盤交易日：
      - **一般交易日（16:00 ET 收盤）**：切點為 **20:00 ET**，對齊全市場每日維護休市 1 小時視窗（**20:00–21:00 ET**，台灣冬令 **09:00–10:00** / 夏令 **08:00–09:00**），建議將每日固定作業（結算 `/settle`、補登成交、重掛新單）安排於此時段。
      - **提前收盤日（如感恩節隔天 13:00 ET 收盤）**：切點為 **17:00 ET**（對齊提前收盤日盤後結束時間）。
-2. **快取（`data/atr_cache.json`）**：
-   - 鍵為 `SYMBOL_YYYY-MM-DD`（代號轉大寫），值含 `trading_date`、`close`（2 位小數）、`atr_14_pct`（6 位小數）、`atr_50_pct`（6 位小數）、`fetched_at`。
-   - 命中即回傳（`cache_hit = true`）；`force_refresh = true` 時略過快取重新抓取。
-3. **行情抓取與過濾（`YFinanceFetcher` + `filter_closed_bars`）**：
+2. **快取（PostgreSQL `atr_cache` 資料表，全域共享）**：
+   - 鍵為 `SYMBOL_YYYY-MM-DD`（代號轉大寫），值含 `symbol`、`trading_date`、`close`（`NUMERIC(20,2)`）、`atr_14_pct`（`NUMERIC(12,6)`）、`atr_50_pct`（`NUMERIC(12,6)`）、`fetched_at`。
+   - 命中即回傳（`cache_hit = true`）；`force_refresh = true` 時略過快取重新抓取並以 `ON CONFLICT DO UPDATE` 原子覆寫。
+3. **行情抓取、過濾與 Demo 降級保底（`YFinanceFetcher` + `DemoSnapshotFetcher` + `filter_closed_bars`）**：
    - 透過 `yfinance.Ticker(symbol).history(period="2y", auto_adjust=True)` 抓取近 2 年日線，禁止使用 `.info`。
    - `filter_closed_bars(bars, latest_session)` 僅保留日期 ≤ 最新已收盤交易日的 K 棒（剔除盤中未收盤 K 棒）。
-   - 查無資料回 `404 NOT_FOUND`；過濾後 K 棒少於 `51` 根回 `422 VALIDATION_ERROR`。
+   - 查無資料回 `404 NOT_FOUND`；上游抓取發生連線／限流異常且無降級可用時回 `503 MARKET_DATA_UNAVAILABLE`；過濾後 K 棒少於 `51` 根回 `422 VALIDATION_ERROR`。
    - 若最後一根 K 棒日期落後於預期的最新已收盤交易日（資料延遲或停牌），仍照常回傳實際資料日期並附上 `STALE_MARKET_DATA` 警示，且**不寫入快取**。
+   - **雲端 Demo 降級保底（`APP_MODE=demo`）**：為 5 檔範例標的（`AAPL`、`GOOGL`、`MSFT`、`NVDA`、`GLDM`）內建真實歷史已收盤 OHLC 快照（`backend/app/providers/demo_ohlc_snapshots.json`）；若 `yfinance` 遭限流、拋錯或回傳空資料，自動降級使用快照計算真實 Wilder ATR 並於 `warnings` 附上 `DEMO_SNAPSHOT_FALLBACK`（且不寫入正式 `atr_cache`）。
 4. **Wilder ATR 計算（`compute_wilder_atr(bars, period)`）**：
    - 接收至少 `period + 1` 根已收盤 K 棒，分別計算 `period = 14` 與 `period = 50` 的 Wilder ATR 與 ATR%。
    - `true_range = max(high − low, |high − previous_close|, |low − previous_close|)`（自第 2 根起共 `len(bars) − 1` 筆）。
@@ -165,14 +169,29 @@
 
 ---
 
-## 4. FastAPI 路由總覽
+## 4. 券商抽象層與人工審查下單流（`BrokerAdapter` + `MockBrokerAdapter`）
+
+- **全 `async` Protocol（`backend/app/brokers/base.py`）**：定義 `BrokerAdapter`（含 `health_check`、`preview_orders`、`queue_orders`、`mark_pending_review`、`submit_orders`、`list_orders`、`get_order`、`cancel_order`、`reject_order`、`simulate_fill`、`simulate_cancel`），便於 Milestone 4 無痛接入 `ib_async`。
+- **對齊 VAG Grid 父子單模型（`orders` 資料表）**：
+  - 支援父子單關聯（`order_group_id`、`parent_order_id`，批次建立時可透過 `client_ref` / `parent_client_ref` 自動綁定共享群組）、5 種掛單來源（`initial_base`、`future_grid_buy`、`holding_take_profit`、`reverse_buy`、`reverse_sell`）與對應 `source_lot_id` / `grid_level`。
+  - 支援 4 種單別（`LMT`、`STP_LMT`、`TRAIL`、`TRAIL_LMT`）與 `trigger_price`、`stop_price`（對齊 `buy_max_price`）、`limit_price`（對齊 `buy_stop_limit_price`）、`trail_pct`、`outside_rth`（預設 `true`），所有價金與比率維持 `Decimal` 與 PostgreSQL `NUMERIC`。
+- **Human-in-the-Loop 狀態機與冪等防重送**：
+  - 狀態轉換：`draft` → `pending_review` → `submitted` → `filled` / `cancelled` / `rejected`（`draft` 與 `pending_review` 亦可直接 `cancel` 或 `reject`）；非法轉換回 `409 INVALID_ORDER_STATE`。
+  - 送單須附 `idempotency_key`，透過 `order_submissions` 複合主鍵 `(session_id, idempotency_key)` 與 `SELECT ... FOR UPDATE` 確保原子防重複送單：相同訂單集合重送回傳 `idempotent_replay = true` 與原結果，不同訂單集合誤用同 key 回 `409 IDEMPOTENCY_CONFLICT`。
+  - 完整紀錄 `created_at`、`reviewed_at`、`submitted_at`、`filled_at`、`cancelled_at`、`updated_at` 稽核時間戳；`simulate-fill` 與 `simulate-cancel` 僅限 `demo` 模式啟用。
+
+---
+
+## 5. FastAPI 路由總覽
 
 | Method | Path | 說明 |
 | --- | --- | --- |
 | `GET` | `/health` | 健康檢查，回傳 `{"status": "ok"}` |
-| `GET` | `/api/v1/market/{symbol}?force_refresh=false` | 取得最新已收盤交易日、收盤價、`atr_14_pct`、`atr_50_pct`、`cache_hit`、`warnings` |
-| `POST` | `/api/v1/calculator/compute` | 無狀態試算（不讀寫檔案），回傳 `params_summary`、`dashboard`、`holdings`、`future_grid` |
-| `GET` | `/api/v1/holdings` | 列出所有已儲存股票代號（依字母排序） |
+| `GET` | `/api/v1/meta` | 回傳執行模式 `app_mode`（`demo \| self_hosted`）、`broker` 與 `demo_reset_enabled` |
+| `POST` | `/api/v1/demo/reset` | `demo` 模式專用：清空當前訪客持股與訂單並重建 5 檔範例資料 |
+| `GET` | `/api/v1/market/{symbol}?force_refresh=false` | 取得最新已收盤交易日、收盤價、`atr_14_pct`、`atr_50_pct`、`cache_hit`、`warnings`（`demo` 模式支援快照降級） |
+| `POST` | `/api/v1/calculator/compute` | 無狀態試算（不寫庫），回傳 `params_summary`、`dashboard`、`holdings`、`future_grid` |
+| `GET` | `/api/v1/holdings` | 列出當前 Session 所有已儲存股票代號（依字母排序） |
 | `GET` | `/api/v1/holdings/{symbol}` | 取得單一代號的策略參數、ATR 設定與持股列表 |
 | `PUT` | `/api/v1/holdings/{symbol}` | 建立或更新策略參數（`realized_profit`、`base_profit_pool`、配對的 `atr_14_pct`/`atr_50_pct`、`atr_source`、`atr_date` 更新時省略則保留既有值；無任何 lot 時依 `initial_base_shares` 自動建立 `base` lot，已有 lot 時不異動既有 lot） |
 | `DELETE` | `/api/v1/holdings/{symbol}` | 刪除該代號所有設定與持股 |
@@ -180,23 +199,35 @@
 | `PUT` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 修改單筆持股（改為 `base` 且已有其他 `base` lot 回 `409 BASE_LOT_EXISTS`） |
 | `DELETE` | `/api/v1/holdings/{symbol}/lots/{lot_id}` | 刪除單筆持股 |
 | `POST` | `/api/v1/holdings/{symbol}/lots/{lot_id}/settle` | 執行 `grid` lot 停利結算、更新已實現獲利與底倉獲利池、併入留股並刪除已結算 lot |
+| `GET` | `/api/v1/orders/broker/health` | 查詢當前 `BrokerAdapter` 連線與模式狀態 |
+| `POST` | `/api/v1/orders/preview` | 預檢候選下單清單（含父子單關聯、價位驗證、預估金額與警示，不寫庫） |
+| `POST` | `/api/v1/orders/queue` | 建立待審訂單佇列（`draft` 或 `pending_review`，支援父子單批次綁定） |
+| `POST` | `/api/v1/orders/review` | 將 `draft` 訂單移入 `pending_review` 待審清單 |
+| `POST` | `/api/v1/orders/submit` | 人工確認送單（帶 `idempotency_key` 防重送，`pending_review` → `submitted`） |
+| `GET` | `/api/v1/orders` | 查詢當前 Session 訂單列表（支援 `symbol`、`status`、`order_group_id` 篩選） |
+| `GET` | `/api/v1/orders/{order_id}` | 查詢單筆訂單明細與稽核時間戳 |
+| `POST` | `/api/v1/orders/{order_id}/cancel` | 撤銷訂單（`draft` / `pending_review` / `submitted` → `cancelled`） |
+| `POST` | `/api/v1/orders/{order_id}/reject` | 人工退回或拒單並記錄 `rejection_reason` |
+| `POST` | `/api/v1/orders/{order_id}/simulate-fill` | `demo` 模式專用：模擬已送出訂單成交（`submitted` → `filled`） |
+| `POST` | `/api/v1/orders/{order_id}/simulate-cancel` | `demo` 模式專用：模擬已送出訂單撤單（`submitted` → `cancelled`） |
 
 ---
 
-## 5. 測試與品質門檻（CI Quality Gates）
+## 6. 測試與品質門檻（CI Quality Gates）
 
 - **套件管理**：`backend/` 使用 `uv` + `pyproject.toml` + `uv.lock`（鎖定 Python 3.12）。
-- **自動化檢查（與 GitHub Actions CI 一致）**：
-  - `uv run ruff check app tests`
-  - `uv run ruff format --check app tests`
+- **自動化檢查（與 GitHub Actions CI 一致，測試 Job 掛載 `postgres:16-alpine` Service Container）**：
+  - `uv run ruff check app tests alembic`
+  - `uv run ruff format --check app tests alembic`
   - `uv run mypy app tests`
-  - `uv run pytest --cov=app -v`（全部 mock、不連網，branch coverage 門檻 `≥ 85%`）
+  - `uv run alembic upgrade head` → `alembic downgrade base` → `alembic upgrade head` → `alembic check`
+  - `uv run pytest --cov=app -v`（PostgreSQL 實測 + 行情全 mock 不連網，branch coverage 門檻 `≥ 85%`）
   - `uv run pip-audit --strict`
-- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（盤後結束 20:00 ET / 提前收盤 17:00 ET 切點與台灣維護作業視窗）、行情快取／跨切點切換／過期資料行為、Holdings CRUD 與結算、追蹤緩衝 `trail_buffer_pct` 捨入、累計底倉獲利池及實戰固定錨點／絕對刻度網格規則。
+- **測試範圍**：涵蓋黃金案例（`GC-01～04`、`GC-05A/B/C/G`、`GC-06`）、`API_Guards`（`GC-05D～N`）、Wilder ATR（`ATR_A_Basic`、`ATR_B_60bars`）、XNYS 日曆（盤後結束 20:00 ET / 提前收盤 17:00 ET 切點與台灣維護作業視窗）、PostgreSQL `NUMERIC` 精度／約束／交易原子性、Demo Session 隔離／TTL 清理／重置、行情快取與 `DEMO_SNAPSHOT_FALLBACK` 降級保底、Holdings CRUD 與結算，以及 `BrokerAdapter` / `MockBrokerAdapter` 父子單狀態機與冪等送單。
 
 ---
 
-## 6. 設計決策與變更紀錄（Design Decisions）
+## 7. 設計決策與變更紀錄（Design Decisions）
 
 - **2026-11-23（PR #7）追蹤緩衝 `trail_buffer_pct` 限制至百分比小數第 2 位**：
   - **背景**：券商追蹤停損／買入掛單僅能輸入至百分比小數點後兩位（如 `0.85%`）。
@@ -229,3 +260,9 @@
   - **決定**：
     1. 程式碼內部變數、領域模型、FastAPI 請求／回應 Schema、`holdings.json` 儲存鍵名與本規格書全面統一為具完整語意的 `snake_case` 命名（不保留舊鍵相容）；所有百分比／比例欄位統一以 `_pct` 結尾，四個 ATR 倍數參數統一以 `_atr_mult` 結尾，`FutureGridLevel` 與 `ReverseBuyOrder` 的買入價欄位命名完全對齊（`buy_trigger_price`、`buy_max_price`、`buy_stop_limit_price`）。
     2. 自專案中移除 `docs/archive/backend_prompt.md`，以本文件作為唯一規格來源。
+- **2026-12-11（Milestone 1）後端全面升級至純 PostgreSQL + Demo Session 隔離 + 行情降級保底 + Async `BrokerAdapter`**：
+  - **背景**：為支援公開展示作品集（Cloud Run + Cloud SQL PostgreSQL）與自架半自動下單系統，本地 JSON 檔與 `filelock` 無法提供多訪客併發隔離、交易原子性與未來券商訂單持久化能力。
+  - **決定**：
+    1. 全面改用 SQLAlchemy 2.0 Typed ORM + PostgreSQL 原生 `NUMERIC` + Alembic 版本化遷移，移除 `filelock` 與 JSON 儲存模式，並將 ATR 快取遷移至全域共享資料表 `atr_cache`。
+    2. 導入 `APP_MODE=demo|self_hosted` 與同源 `HttpOnly Cookie` 訪客工作階段隔離（含 TTL 清理、透明自動預載 5 檔範例標的與 `POST /api/v1/demo/reset`），以及 `yfinance` 失敗時之 5 檔歷史 OHLC 快照保底（`DEMO_SNAPSHOT_FALLBACK`）。
+    3. 新增全 `async` `BrokerAdapter` Protocol、`MockBrokerAdapter` 與 `/api/v1/orders/*` 人工審查佇列，提前對齊 VAG Grid 父子單結構與 `idempotency_key` 防重複送單機制，為 Milestone 2 前端與 Milestone 4 `IBKRBrokerAdapter` 奠定穩定介面。
