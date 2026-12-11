@@ -24,7 +24,8 @@ describe("calculatorForm utilities", () => {
       initial_price: "228.50",
       base_ratio: "0.30",
       grid_step_atr_mult: "0.6",
-      trail_buffer_atr_mult: "0.1",
+      trail_buffer_atr_mult: "0.15",
+      stop_limit_slippage_atr_mult: "0.05",
       take_profit_atr_mult: "0.5",
       max_depth_atr_mult: "6",
       realized_profit: "485.60",
@@ -38,6 +39,8 @@ describe("calculatorForm utilities", () => {
     const form = formFromHolding(holding, "230.00");
     expect(form.symbol).toBe("AAPL");
     expect(form.base_ratio_pct).toBe("30");
+    expect(form.trail_buffer_atr_mult).toBe("0.15");
+    expect(form.stop_limit_slippage_atr_mult).toBe("0.05");
     expect(form.atr_14_pct_input).toBe("1.85");
     expect(form.atr_50_pct_input).toBe("1.72");
     expect(form.current_price).toBe("230.00");
@@ -48,6 +51,8 @@ describe("calculatorForm utilities", () => {
     const rebalance = buildComputeRequest(DEFAULT_CALCULATOR_FORM, lots, false);
     expect(rebalance.error).toBeNull();
     expect(rebalance.request?.holdings).toHaveLength(1);
+    expect(rebalance.request?.trail_buffer_atr_mult).toBe("0.15");
+    expect(rebalance.request?.stop_limit_slippage_atr_mult).toBe("0.05");
     expect(rebalance.request?.atr_14_pct).toBe("0.020000");
 
     const simulatedNew = buildComputeRequest(DEFAULT_CALCULATOR_FORM, lots, true);

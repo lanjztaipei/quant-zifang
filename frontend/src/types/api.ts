@@ -84,6 +84,7 @@ export interface CalculatorComputeRequest {
   base_ratio?: DecimalString;
   grid_step_atr_mult?: DecimalString;
   trail_buffer_atr_mult?: DecimalString;
+  stop_limit_slippage_atr_mult?: DecimalString;
   take_profit_atr_mult?: DecimalString;
   max_depth_atr_mult?: DecimalString;
   realized_profit?: DecimalString;
@@ -145,6 +146,7 @@ export interface StrategyParamsSummary {
   effective_atr_pct: DecimalString;
   grid_step_pct: DecimalString;
   trail_buffer_pct: DecimalString;
+  stop_limit_slippage_pct: DecimalString;
   take_profit_pct: DecimalString;
   total_grid_levels: number;
   remaining_grid_levels: number;
@@ -193,6 +195,7 @@ export interface HoldingResponse {
   base_ratio: DecimalString;
   grid_step_atr_mult: DecimalString;
   trail_buffer_atr_mult: DecimalString;
+  stop_limit_slippage_atr_mult: DecimalString;
   take_profit_atr_mult: DecimalString;
   max_depth_atr_mult: DecimalString;
   realized_profit: DecimalString;
@@ -214,6 +217,7 @@ export interface UpsertHoldingRequest {
   base_ratio?: DecimalString;
   grid_step_atr_mult?: DecimalString;
   trail_buffer_atr_mult?: DecimalString;
+  stop_limit_slippage_atr_mult?: DecimalString;
   take_profit_atr_mult?: DecimalString;
   max_depth_atr_mult?: DecimalString;
   realized_profit?: DecimalString;

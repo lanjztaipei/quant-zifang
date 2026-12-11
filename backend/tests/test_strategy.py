@@ -41,6 +41,7 @@ def test_gc01_new_position_n10() -> None:
     assert params_summary.effective_atr_pct == Decimal("0.025000")
     assert params_summary.grid_step_pct == Decimal("0.015000")
     assert params_summary.trail_buffer_pct == Decimal("0.002500")
+    assert params_summary.stop_limit_slippage_pct == Decimal("0.001250")
     assert params_summary.take_profit_pct == Decimal("0.012500")
     assert params_summary.total_grid_levels == 10
     assert params_summary.remaining_grid_levels == 10
@@ -82,7 +83,7 @@ def test_gc01_new_position_n10() -> None:
             1,
             Decimal("98.50"),
             Decimal("98.75"),
-            Decimal("99.00"),
+            Decimal("98.87"),
             3,
             Decimal("3295.87"),
             Decimal("99.73"),
@@ -93,7 +94,7 @@ def test_gc01_new_position_n10() -> None:
             2,
             Decimal("97.02"),
             Decimal("97.26"),
-            Decimal("97.50"),
+            Decimal("97.38"),
             5,
             Decimal("3781.58"),
             Decimal("98.23"),
@@ -104,7 +105,7 @@ def test_gc01_new_position_n10() -> None:
             3,
             Decimal("95.57"),
             Decimal("95.81"),
-            Decimal("96.05"),
+            Decimal("95.93"),
             5,
             Decimal("4260.02"),
             Decimal("96.76"),
@@ -115,7 +116,7 @@ def test_gc01_new_position_n10() -> None:
             4,
             Decimal("94.13"),
             Decimal("94.37"),
-            Decimal("94.61"),
+            Decimal("94.49"),
             6,
             Decimal("4825.51"),
             Decimal("95.31"),
@@ -126,7 +127,7 @@ def test_gc01_new_position_n10() -> None:
             5,
             Decimal("92.72"),
             Decimal("92.95"),
-            Decimal("93.18"),
+            Decimal("93.07"),
             7,
             Decimal("5475.36"),
             Decimal("93.88"),
@@ -137,7 +138,7 @@ def test_gc01_new_position_n10() -> None:
             6,
             Decimal("91.33"),
             Decimal("91.56"),
-            Decimal("91.79"),
+            Decimal("91.67"),
             7,
             Decimal("6115.47"),
             Decimal("92.47"),
@@ -148,7 +149,7 @@ def test_gc01_new_position_n10() -> None:
             7,
             Decimal("89.96"),
             Decimal("90.18"),
-            Decimal("90.41"),
+            Decimal("90.29"),
             9,
             Decimal("6926.12"),
             Decimal("91.08"),
@@ -159,7 +160,7 @@ def test_gc01_new_position_n10() -> None:
             8,
             Decimal("88.61"),
             Decimal("88.83"),
-            Decimal("89.05"),
+            Decimal("88.94"),
             10,
             Decimal("7813.33"),
             Decimal("89.72"),
@@ -170,7 +171,7 @@ def test_gc01_new_position_n10() -> None:
             9,
             Decimal("87.28"),
             Decimal("87.50"),
-            Decimal("87.72"),
+            Decimal("87.61"),
             12,
             Decimal("8862.00"),
             Decimal("88.37"),
@@ -181,7 +182,7 @@ def test_gc01_new_position_n10() -> None:
             10,
             Decimal("85.97"),
             Decimal("86.18"),
-            Decimal("86.40"),
+            Decimal("86.29"),
             13,
             Decimal("9981.01"),
             Decimal("87.04"),
@@ -400,7 +401,7 @@ def test_gc04_rebalance_bankers_rounding_and_bidirectional_orders() -> None:
     assert grid_lot.reverse_buy.buy_trigger_price == Decimal("95.48")
     assert grid_lot.reverse_buy.buy_trail_pct == Decimal("0.004000")
     assert grid_lot.reverse_buy.buy_max_price == Decimal("95.86")
-    assert grid_lot.reverse_buy.buy_stop_limit_price == Decimal("96.24")
+    assert grid_lot.reverse_buy.buy_stop_limit_price == Decimal("96.05")
     assert grid_lot.reverse_buy.shares == 25
 
     # Future grid L2 (fixed anchor 100.00, filled_grid_count=1 -> level=2): 100 * 0.97^2 = 94.09
@@ -409,7 +410,7 @@ def test_gc04_rebalance_bankers_rounding_and_bidirectional_orders() -> None:
     assert level_2.level == 2
     assert level_2.buy_trigger_price == Decimal("94.09")
     assert level_2.buy_max_price == Decimal("94.47")
-    assert level_2.buy_stop_limit_price == Decimal("94.85")
+    assert level_2.buy_stop_limit_price == Decimal("94.66")
     assert level_2.buy_shares == 48
     assert level_2.cumulative_investment == Decimal("9937.85")
     assert level_2.take_profit_price == Decimal("95.97")
@@ -1078,11 +1079,11 @@ def test_rebalance_grid_only_without_base_uses_initial_price_anchor() -> None:
 
 
 def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() -> None:
-    # Verify stop limit price = round_price(buy_max_price * (1 + trail_buffer_pct)) using rounded buy_max_price.
-    # For initial_price=100.00, grid_step_pct=0.03 (buy_trigger_price=97.00), trail_buffer_pct=0.0045:
+    # Verify stop limit price = round_price(buy_max_price * (1 + stop_limit_slippage_pct)) using rounded buy_max_price.
+    # For initial_price=100.00, grid_step_pct=0.03 (buy_trigger_price=97.00), trail_buffer_pct=0.0045,
+    # stop_limit_slippage_pct = 0.05 * 0.045 = 0.00225:
     # buy_max_price = round_price(97.00 * 1.0045) = round_price(97.4365) = 97.44
-    # From rounded buy_max_price: round_price(97.44 * 1.0045) = round_price(97.87848) = 97.88
-    # (Whereas unrounded 97.00 * 1.0045^2 = 97.87496425 would round to 97.87.)
+    # From rounded buy_max_price: round_price(97.44 * 1.00225) = round_price(97.65924) = 97.66
     result_rounded_chain = compute_strategy(
         StrategyInput(
             symbol="AAPL",
@@ -1091,6 +1092,7 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
             base_ratio=Decimal("0.30"),
             grid_step_atr_mult=Decimal("0.6"),
             trail_buffer_atr_mult=Decimal("0.1"),
+            stop_limit_slippage_atr_mult=Decimal("0.05"),
             take_profit_atr_mult=Decimal("0.5"),
             max_depth_atr_mult=Decimal("0.6"),
             atr_14_pct=Decimal("0.045"),
@@ -1098,10 +1100,11 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
         )
     )
     assert result_rounded_chain.params_summary.trail_buffer_pct == Decimal("0.004500")
+    assert result_rounded_chain.params_summary.stop_limit_slippage_pct == Decimal("0.002250")
     level_1 = result_rounded_chain.future_grid[0]
     assert level_1.buy_trigger_price == Decimal("97.00")
     assert level_1.buy_max_price == Decimal("97.44")
-    assert level_1.buy_stop_limit_price == Decimal("97.88")
+    assert level_1.buy_stop_limit_price == Decimal("97.66")
 
     result = compute_strategy(
         StrategyInput(
@@ -1111,6 +1114,7 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
             base_ratio=Decimal("0.30"),
             grid_step_atr_mult=Decimal("0.6"),
             trail_buffer_atr_mult=Decimal("0.1"),
+            stop_limit_slippage_atr_mult=Decimal("0.05"),
             take_profit_atr_mult=Decimal("0.5"),
             max_depth_atr_mult=Decimal("6"),
             atr_14_pct=Decimal("0.085085"),
@@ -1122,23 +1126,25 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
         )
     )
     # trail_buffer_pct = round_trail_pct(0.1 * 0.085085) = 0.0085
+    # stop_limit_slippage_pct = 0.05 * 0.085085 = 0.00425425
     assert result.params_summary.trail_buffer_pct == Decimal("0.008500")
+    assert result.params_summary.stop_limit_slippage_pct == Decimal("0.004254")
     grid_lot = result.holdings[1]
     assert grid_lot.reverse_buy is not None
     # buy_trigger = 127.20, buy_max = round(127.20 * 1.0085) = 128.28,
-    # buy_stop_limit = round(128.28 * 1.0085) = round(129.37038) = 129.37
+    # buy_stop_limit = round(128.28 * 1.00425425) = round(128.82573519) = 128.83
     assert grid_lot.reverse_buy.buy_max_price == Decimal("128.28")
-    assert grid_lot.reverse_buy.buy_stop_limit_price == Decimal("129.37")
+    assert grid_lot.reverse_buy.buy_stop_limit_price == Decimal("128.83")
 
     # Future grid level=2: buy_trigger_price=121.02, buy_max_price=round(121.02 * 1.0085)=122.05,
-    # buy_stop_limit_price=round(122.05 * 1.0085)=round(123.087425)=123.09
+    # buy_stop_limit_price=round(122.05 * 1.00425425)=round(122.5692312125)=122.57
     level_2 = result.future_grid[0]
     assert level_2.level == 2
     assert level_2.buy_trigger_price == Decimal("121.02")
     assert level_2.buy_max_price == Decimal("122.05")
-    assert level_2.buy_stop_limit_price == Decimal("123.09")
+    assert level_2.buy_stop_limit_price == Decimal("122.57")
 
-    # Zero trail buffer (trail_buffer_atr_mult=0 -> trail_buffer_pct=0):
+    # Zero trail buffer and zero stop-limit slippage:
     # stop limit equals max price equals trigger price
     result_zero_trail = compute_strategy(
         StrategyInput(
@@ -1148,6 +1154,7 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
             base_ratio=Decimal("0.3"),
             grid_step_atr_mult=Decimal("0.6"),
             trail_buffer_atr_mult=Decimal("0"),
+            stop_limit_slippage_atr_mult=Decimal("0"),
             take_profit_atr_mult=Decimal("0.5"),
             max_depth_atr_mult=Decimal("1.2"),
             atr_14_pct=Decimal("0.04"),
@@ -1159,6 +1166,7 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
         )
     )
     assert result_zero_trail.params_summary.trail_buffer_pct == Decimal("0.000000")
+    assert result_zero_trail.params_summary.stop_limit_slippage_pct == Decimal("0.000000")
     reverse_buy = result_zero_trail.holdings[1].reverse_buy
     assert reverse_buy is not None
     assert (
@@ -1170,3 +1178,37 @@ def test_buy_stop_limit_price_uses_rounded_max_price_and_handles_zero_trail() ->
     assert (
         level_zero.buy_stop_limit_price == level_zero.buy_max_price == level_zero.buy_trigger_price
     )
+
+
+def test_default_trail_015_and_stop_limit_slippage_005_and_validation() -> None:
+    result = compute_strategy(
+        StrategyInput(
+            symbol="AAPL",
+            budget=Decimal("10000"),
+            initial_price=Decimal("100.00"),
+            atr_14_pct=Decimal("0.04"),
+            atr_50_pct=Decimal("0.05"),
+        )
+    )
+    # Default trail_buffer_atr_mult=0.15 -> 0.15 * 0.04 = 0.0060
+    # Default stop_limit_slippage_atr_mult=0.05 -> 0.05 * 0.04 = 0.0020
+    assert result.params_summary.trail_buffer_pct == Decimal("0.006000")
+    assert result.params_summary.stop_limit_slippage_pct == Decimal("0.002000")
+    level_1 = result.future_grid[0]
+    # buy_trigger = 97.00, buy_max = round(97.00 * 1.006) = 97.58,
+    # buy_stop_limit = round(97.58 * 1.002) = 97.78
+    assert level_1.buy_trigger_price == Decimal("97.00")
+    assert level_1.buy_max_price == Decimal("97.58")
+    assert level_1.buy_stop_limit_price == Decimal("97.78")
+
+    with pytest.raises(ValidationError, match="stop_limit_slippage_atr_mult"):
+        compute_strategy(
+            StrategyInput(
+                symbol="AAPL",
+                budget=Decimal("10000"),
+                initial_price=Decimal("100.00"),
+                stop_limit_slippage_atr_mult=Decimal("-0.01"),
+                atr_14_pct=Decimal("0.04"),
+                atr_50_pct=Decimal("0.05"),
+            )
+        )

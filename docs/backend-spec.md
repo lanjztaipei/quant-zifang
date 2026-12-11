@@ -66,7 +66,8 @@
   - `initial_price`：初始建倉基準價（同時作為固定網格錨點 `anchor_price`）
   - `base_ratio`（預設 `0.30`）：底倉比例（新建倉用於計算初始底倉預算占比；實戰模式作為網格停利獲利撥入底倉獲利池的比例）
   - `grid_step_atr_mult`（預設 `0.6`）：單層網格間距 ATR 倍數
-  - `trail_buffer_atr_mult`（預設 `0.1`）：追蹤緩衝 ATR 倍數
+  - `trail_buffer_atr_mult`（預設 `0.15`）：追蹤緩衝 ATR 倍數
+  - `stop_limit_slippage_atr_mult`（預設 `0.05`）：止損限價滑點緩衝 ATR 倍數
   - `take_profit_atr_mult`（預設 `0.5`）：單層停利間距 ATR 倍數
   - `max_depth_atr_mult`（預設 `6`）：最大覆蓋深度 ATR 倍數
   - `realized_profit`（預設 `0`）：累計已實現獲利
@@ -78,7 +79,7 @@
 - **驗證條件（不通過回 `422 VALIDATION_ERROR`）**：
   - `symbol` 轉大寫後須符合 `^[A-Z0-9.\-]{1,10}$`
   - `budget > 0`、`initial_price > 0`、`0 < base_ratio ≤ 1`
-  - `grid_step_atr_mult > 0`、`trail_buffer_atr_mult ≥ 0`、`take_profit_atr_mult > 0`、`max_depth_atr_mult > 0`
+  - `grid_step_atr_mult > 0`、`trail_buffer_atr_mult ≥ 0`、`stop_limit_slippage_atr_mult ≥ 0`、`take_profit_atr_mult > 0`、`max_depth_atr_mult > 0`
   - `realized_profit ≥ 0`、`base_profit_pool ≥ 0`
   - `0 < atr_14_pct < 1`、`0 < atr_50_pct < 1`、`grid_step_pct < 1`、`⌊max_depth_atr_mult / grid_step_atr_mult⌋ ≤ 100`
   - `current_price` 若提供必須 `> 0`
@@ -90,6 +91,7 @@
 - `effective_atr_pct = max(atr_50_pct, atr_14_pct)`
 - `grid_step_pct = grid_step_atr_mult × effective_atr_pct`（單層網格間距比例）
 - `trail_buffer_pct = round_trail_pct(trail_buffer_atr_mult × atr_14_pct)`（追蹤緩衝比例，取至小數第 4 位即百分比第 2 位；後續所有公式皆使用此捨入值）
+- `stop_limit_slippage_pct = stop_limit_slippage_atr_mult × atr_14_pct`（止損限價滑點緩衝比例；API 輸出以 `round_ratio` 取至小數第 6 位）
 - `take_profit_pct = take_profit_atr_mult × atr_14_pct`（單層停利間距比例）
 - `total_grid_levels = max(1, ⌊max_depth_atr_mult / grid_step_atr_mult⌋)`（總網格層數）
 - `remaining_grid_levels = total_grid_levels − filled_grid_count`（剩餘可用網格層數）
@@ -132,7 +134,7 @@
     - `buy_trigger_price = round_price(take_profit_price × (1 − grid_step_pct))`
     - `buy_trail_pct = round_ratio(trail_buffer_pct)`
     - `buy_max_price = round_price(buy_trigger_price × (1 + trail_buffer_pct))`（最高買入價／止損價）
-    - `buy_stop_limit_price = round_price(buy_max_price × (1 + trail_buffer_pct))`（止損限價）
+    - `buy_stop_limit_price = round_price(buy_max_price × (1 + stop_limit_slippage_pct))`（止損限價）
     - `shares = sell_shares`
 
 ### 3.5 邊界條件與未來加碼網格（`future_grid`，固定刻度 `level = filled_grid_count + 1…total_grid_levels`）
@@ -144,7 +146,7 @@
 - 任一警示成立時，`future_grid` 回傳 `[]`；否則依序產生剩餘 `step = 1…remaining_grid_levels` 步，對應固定座標系的絕對網格層數 `level = filled_grid_count + step`（即第 `filled_grid_count + 1` 層至第 `total_grid_levels` 層；新建倉 `filled_grid_count = 0` 時為 `1…total_grid_levels`）。不針對跳空低開、滑價或部分停利額外過濾價位或防範重複／密集掛單，盤中雜訊交由追蹤限價單（Trail Limit）處理：
   1. `capital_growth_rate = (effective_budget / invested_capital)^(1 / remaining_grid_levels) − 1`
   2. `buy_trigger_price = round_price(anchor_price × (1 − grid_step_pct)^level)`（後續計算一律採用捨入後的 `buy_trigger_price`）
-  3. `buy_trail_pct = round_ratio(trail_buffer_pct)`、`buy_max_price = round_price(buy_trigger_price × (1 + trail_buffer_pct))`（最高買入價／止損價）、`buy_stop_limit_price = round_price(buy_max_price × (1 + trail_buffer_pct))`（止損限價）
+  3. `buy_trail_pct = round_ratio(trail_buffer_pct)`、`buy_max_price = round_price(buy_trigger_price × (1 + trail_buffer_pct))`（最高買入價／止損價）、`buy_stop_limit_price = round_price(buy_max_price × (1 + stop_limit_slippage_pct))`（止損限價）
   4. `target_cumulative_capital = invested_capital × (1 + capital_growth_rate)^step`；最後一層（`step = remaining_grid_levels`，即 `level = total_grid_levels`）直接設為 `effective_budget`
   5. `level_budget = target_cumulative_capital − (invested_capital + cumulative_expected_cost)`，其中每層預估投入成本為 `level_expected_cost = buy_shares × buy_trigger_price × (1 + 0.5 × trail_buffer_pct)`
   6. `buy_shares = max(0, ⌊level_budget / (buy_trigger_price × (1 + trail_buffer_pct))⌋)`（`buy_shares = 0` 的層照常輸出）
@@ -266,3 +268,9 @@
     1. 全面改用 SQLAlchemy 2.0 Typed ORM + PostgreSQL 原生 `NUMERIC` + Alembic 版本化遷移，移除 `filelock` 與 JSON 儲存模式，並將 ATR 快取遷移至全域共享資料表 `atr_cache`。
     2. 導入 `APP_MODE=demo|self_hosted` 與同源 `HttpOnly Cookie` 訪客工作階段隔離（含 TTL 清理、透明自動預載 5 檔範例標的與 `POST /api/v1/demo/reset`），以及 `yfinance` 失敗時之 5 檔歷史 OHLC 快照保底（`DEMO_SNAPSHOT_FALLBACK`）。
     3. 新增全 `async` `BrokerAdapter` Protocol、`MockBrokerAdapter` 與 `/api/v1/orders/*` 人工審查佇列，提前對齊 VAG Grid 父子單結構與 `idempotency_key` 防重複送單機制，為 Milestone 2 前端與 Milestone 4 `IBKRBrokerAdapter` 奠定穩定介面。
+- **2026-12-11 調高追蹤／止損緩衝預設倍數並拆分止損限價滑點參數（`stop_limit_slippage_atr_mult`）**：
+  - **背景**：盤中急拉時 `0.1 ATR` 的追蹤回彈與止損價緩衝偏緊；同時止損限價與止損價共用同一係數會使限價過寬，實務上需要將「止損價緩衝」與「止損限價滑點」分開調控。
+  - **決定**：
+    1. 將 `trail_buffer_atr_mult` 預設值由 `0.1` 調高為 `0.15`（連同買賣追蹤緩衝、`buy_max_price` 與保守期望中值一併對齊）。
+    2. 新增獨立可調參數 `stop_limit_slippage_atr_mult`（預設 `0.05`，驗證條件 `≥ 0`，同步新增 PostgreSQL `holdings.stop_limit_slippage_atr_mult` 欄位與 Alembic migration `0002_add_stop_limit_slippage`）。
+    3. 買入端止損限價公式改為 `buy_stop_limit_price = round_price(buy_max_price × (1 + stop_limit_slippage_atr_mult × atr_14_pct))`，並於 `params_summary` 輸出衍生比例 `stop_limit_slippage_pct`。

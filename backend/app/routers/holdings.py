@@ -55,6 +55,7 @@ def upsert_holding(
         base_ratio=payload.base_ratio,
         grid_step_atr_mult=payload.grid_step_atr_mult,
         trail_buffer_atr_mult=payload.trail_buffer_atr_mult,
+        stop_limit_slippage_atr_mult=payload.stop_limit_slippage_atr_mult,
         take_profit_atr_mult=payload.take_profit_atr_mult,
         max_depth_atr_mult=payload.max_depth_atr_mult,
         realized_profit=(

@@ -12,6 +12,7 @@ function makeSampleResponse(
       effective_atr_pct: "0.018500",
       grid_step_pct: "0.011100",
       trail_buffer_pct: "0.001900",
+      stop_limit_slippage_pct: "0.000925",
       take_profit_pct: "0.009250",
       total_grid_levels: 10,
       remaining_grid_levels: 8,

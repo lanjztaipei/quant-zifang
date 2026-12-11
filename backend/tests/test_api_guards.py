@@ -70,6 +70,7 @@ def test_calculator_compute_outputs_decimal_strings_gc01(make_client) -> None:
         "effective_atr_pct": "0.025000",
         "grid_step_pct": "0.015000",
         "trail_buffer_pct": "0.002500",
+        "stop_limit_slippage_pct": "0.001250",
         "take_profit_pct": "0.012500",
         "total_grid_levels": 10,
         "remaining_grid_levels": 10,
@@ -82,9 +83,9 @@ def test_calculator_compute_outputs_decimal_strings_gc01(make_client) -> None:
     assert body["dashboard"]["average_cost"] == "100.00"
     assert body["future_grid"][0]["buy_trigger_price"] == "98.50"
     assert body["future_grid"][0]["buy_max_price"] == "98.75"
-    assert body["future_grid"][0]["buy_stop_limit_price"] == "99.00"
+    assert body["future_grid"][0]["buy_stop_limit_price"] == "98.87"
     assert body["future_grid"][0]["cumulative_investment"] == "3295.87"
-    assert body["future_grid"][9]["buy_stop_limit_price"] == "86.40"
+    assert body["future_grid"][9]["buy_stop_limit_price"] == "86.29"
     assert body["future_grid"][9]["cumulative_investment"] == "9981.01"
 
 
@@ -113,16 +114,17 @@ def test_calculator_compute_rounds_trail_buffer_to_two_pct_decimals(make_client)
     body = resp.json()
     # 0.1 * 0.02567 = 0.002567 (0.2567%) -> 0.0026 (0.26%), formatted to 6 decimals
     assert body["params_summary"]["trail_buffer_pct"] == "0.002600"
+    assert body["params_summary"]["stop_limit_slippage_pct"] == "0.001284"
     assert body["dashboard"]["anchor_price"] == "1000.00"
     assert body["holdings"][1]["take_profit_trail_pct"] == "0.002600"
     assert body["holdings"][1]["reverse_buy"]["buy_trail_pct"] == "0.002600"
     assert body["holdings"][1]["reverse_buy"]["buy_max_price"] == "955.46"
-    assert body["holdings"][1]["reverse_buy"]["buy_stop_limit_price"] == "957.94"
+    assert body["holdings"][1]["reverse_buy"]["buy_stop_limit_price"] == "956.69"
     assert body["future_grid"][0]["level"] == 2
     assert body["future_grid"][0]["buy_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["reverse_sell"]["sell_trail_pct"] == "0.002600"
     assert body["future_grid"][0]["buy_max_price"] == "943.35"
-    assert body["future_grid"][0]["buy_stop_limit_price"] == "945.80"
+    assert body["future_grid"][0]["buy_stop_limit_price"] == "944.56"
 
 
 def test_calculator_compute_cumulative_post_retain_pool_in_api_response(make_client) -> None:

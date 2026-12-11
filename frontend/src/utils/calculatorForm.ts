@@ -13,6 +13,7 @@ export interface CalculatorFormState {
   base_ratio_pct: string;
   grid_step_atr_mult: string;
   trail_buffer_atr_mult: string;
+  stop_limit_slippage_atr_mult: string;
   take_profit_atr_mult: string;
   max_depth_atr_mult: string;
   realized_profit: string;
@@ -30,7 +31,8 @@ export const DEFAULT_CALCULATOR_FORM: CalculatorFormState = {
   initial_price: "220.00",
   base_ratio_pct: "30",
   grid_step_atr_mult: "0.6",
-  trail_buffer_atr_mult: "0.1",
+  trail_buffer_atr_mult: "0.15",
+  stop_limit_slippage_atr_mult: "0.05",
   take_profit_atr_mult: "0.5",
   max_depth_atr_mult: "6",
   realized_profit: "0",
@@ -85,6 +87,7 @@ export function formFromHolding(
     base_ratio_pct: ratioToPctInput(holding.base_ratio, "30"),
     grid_step_atr_mult: holding.grid_step_atr_mult,
     trail_buffer_atr_mult: holding.trail_buffer_atr_mult,
+    stop_limit_slippage_atr_mult: holding.stop_limit_slippage_atr_mult,
     take_profit_atr_mult: holding.take_profit_atr_mult,
     max_depth_atr_mult: holding.max_depth_atr_mult,
     realized_profit: holding.realized_profit,
@@ -136,6 +139,7 @@ export function buildComputeRequest(
   const multFields: Array<[string, string]> = [
     ["grid_step_atr_mult", form.grid_step_atr_mult],
     ["trail_buffer_atr_mult", form.trail_buffer_atr_mult],
+    ["stop_limit_slippage_atr_mult", form.stop_limit_slippage_atr_mult],
     ["take_profit_atr_mult", form.take_profit_atr_mult],
     ["max_depth_atr_mult", form.max_depth_atr_mult],
     ["realized_profit", form.realized_profit],
@@ -161,6 +165,7 @@ export function buildComputeRequest(
       base_ratio: baseRatio,
       grid_step_atr_mult: form.grid_step_atr_mult.trim(),
       trail_buffer_atr_mult: form.trail_buffer_atr_mult.trim(),
+      stop_limit_slippage_atr_mult: form.stop_limit_slippage_atr_mult.trim(),
       take_profit_atr_mult: form.take_profit_atr_mult.trim(),
       max_depth_atr_mult: form.max_depth_atr_mult.trim(),
       realized_profit: form.realized_profit.trim(),

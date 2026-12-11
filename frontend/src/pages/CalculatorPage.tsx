@@ -344,6 +344,7 @@ export function CalculatorPage() {
         base_ratio: baseRatio,
         grid_step_atr_mult: form.grid_step_atr_mult.trim(),
         trail_buffer_atr_mult: form.trail_buffer_atr_mult.trim(),
+        stop_limit_slippage_atr_mult: form.stop_limit_slippage_atr_mult.trim(),
         take_profit_atr_mult: form.take_profit_atr_mult.trim(),
         max_depth_atr_mult: form.max_depth_atr_mult.trim(),
         realized_profit: form.realized_profit.trim(),

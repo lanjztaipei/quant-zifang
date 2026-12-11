@@ -25,7 +25,8 @@ class CalculatorComputeRequest(BaseModel):
     initial_price: DecimalInput
     base_ratio: DecimalInput = Decimal("0.30")
     grid_step_atr_mult: DecimalInput = Decimal("0.6")
-    trail_buffer_atr_mult: DecimalInput = Decimal("0.1")
+    trail_buffer_atr_mult: DecimalInput = Decimal("0.15")
+    stop_limit_slippage_atr_mult: DecimalInput = Decimal("0.05")
     take_profit_atr_mult: DecimalInput = Decimal("0.5")
     max_depth_atr_mult: DecimalInput = Decimal("6")
     realized_profit: DecimalInput = Decimal("0")
@@ -87,6 +88,7 @@ class StrategyParamsSummarySchema(BaseModel):
     effective_atr_pct: str
     grid_step_pct: str
     trail_buffer_pct: str
+    stop_limit_slippage_pct: str
     take_profit_pct: str
     total_grid_levels: int
     remaining_grid_levels: int
