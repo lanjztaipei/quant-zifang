@@ -30,6 +30,17 @@ backend/
 ├── .python-version      # 鎖定 Python 版本（3.12）
 ├── pyproject.toml       # 專案依賴、dev 依賴與 pytest 設定（單一真相來源）
 └── uv.lock              # 精確套件版本鎖定檔
+frontend/
+├── src/
+│   ├── api/             # 同源 API Client 與各端點封裝（統一錯誤解析與 credentials: same-origin）
+│   ├── components/      # 導覽列、策略參數表單、Recharts 網格視覺化、持股／結算與下單審查元件
+│   ├── context/         # AppContext（模式徽章、Demo Session 重置、標的與待審徽章狀態）
+│   ├── pages/           # 三大核心畫面：CalculatorPage、HoldingsPage、OrdersPage
+│   ├── types/           # 嚴格對齊 docs/backend-spec.md 之 snake_case API 型別契約
+│   └── utils/           # Decimal 格式化、表單精度轉換、停利結算即時預覽與父子單映射純函式
+├── vite.config.ts       # Vite 設定與 /api、/health 同源開發代理（轉發至 127.0.0.1:8000）
+├── tsconfig.json        # TypeScript strict mode 設定
+└── package.json         # React 19 + Vite + Tailwind CSS + Recharts + Vitest 依賴與指令
 ```
 
 ## 快速開始（使用 `uv`）
@@ -95,7 +106,21 @@ $env:CORS_ORIGINS = "http://localhost:3000,http://localhost:5173"
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 4. 執行測試與品質檢查（與 GitHub Actions CI 相同）
+### 4. 啟動前端網頁（React + Vite + Tailwind CSS + Recharts）
+
+確認已安裝 Node.js（建議 v22+）與 npm，並在另一終端機執行：
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+開啟 `http://127.0.0.1:5173` 即可使用完整全端介面（Vite 開發伺服器已內建 `/api` 與 `/health` 同源代理轉發至 `http://127.0.0.1:8000`，確保 `demo` 模式 `HttpOnly Cookie` 無縫運作）。
+
+### 5. 執行前後端測試與品質檢查
+
+#### 後端品質門禁（與 GitHub Actions CI 相同）
 
 ```powershell
 cd backend
@@ -108,6 +133,17 @@ uv run alembic upgrade head
 uv run alembic check
 uv run pytest --cov=app -v
 uv run pip-audit --strict
+```
+
+#### 前端品質門禁
+
+```powershell
+cd frontend
+npm run typecheck
+npm run lint
+npm run test
+npm run build
+npm audit
 ```
 
 ## API 端點總覽（前綴 `/api/v1`）

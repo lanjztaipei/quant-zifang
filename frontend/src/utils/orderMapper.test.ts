@@ -220,4 +220,17 @@ describe("orderMapper utilities", () => {
       source_kind: "reverse_sell",
     });
   });
+
+  it("omits reverse_sell child order when 100% of grid shares are retained", () => {
+    const base = makeSampleResponse();
+    base.future_grid[0]!.reverse_sell.sell_shares = 0;
+    base.future_grid[0]!.reverse_sell.retain_shares = 11;
+    const drafts = collectSelectedDrafts(base, new Set(["future-grid-L2"]));
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({
+      side: "BUY",
+      source_kind: "future_grid_buy",
+      shares: 11,
+    });
+  });
 });

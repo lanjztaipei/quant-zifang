@@ -80,6 +80,11 @@ export function HoldingsPage() {
   );
   const [deletingLot, setDeletingLot] = useState(false);
 
+  // Clear post-settlement receipt banner on Demo session reset
+  useEffect(() => {
+    setRecentSettlement(null);
+  }, [sessionVersion]);
+
   // Keep selectedSymbol synced with valid symbols
   useEffect(() => {
     if (bootstrapLoading) {

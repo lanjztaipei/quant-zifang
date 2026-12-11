@@ -130,7 +130,7 @@ export function StrategyParamsForm({
       )}
 
       {/* Primary Inputs */}
-      <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-1">
         <NumberInput
           id="param-budget"
           label="基礎總預算"

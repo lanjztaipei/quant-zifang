@@ -66,7 +66,7 @@ export function KpiSummaryCards({ result }: KpiSummaryCardsProps) {
             <span className="tabular-nums font-mono text-2xl font-bold text-slate-900">
               {formatPercent(dashboard.utilization_pct)}
             </span>
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600">
+            <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600">
               {mode === "new" ? "mode: new" : "mode: rebalance"}
             </span>
           </div>

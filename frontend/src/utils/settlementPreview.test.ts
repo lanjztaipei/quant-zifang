@@ -96,4 +96,28 @@ describe("settlementPreview utilities", () => {
     // 225.96 * (1 + 0.5 * 0.0185) = 225.96 * 1.00925 = 228.05013 -> 228.05
     expect(suggestTakeProfitPrice("225.96", "0.5", "0.018500")).toBe("228.05");
   });
+
+  it("supports explicit zero retain_shares override (sell all)", () => {
+    const outcome = computeSettlementPreview({
+      lotType: "grid",
+      lotPrice: "100.00",
+      lotShares: 10,
+      exitPrice: "120.00",
+      retainSharesOverride: "0",
+      baseRatio: "0.30",
+      realizedProfit: "500.00",
+      baseProfitPool: "100.00",
+      existingBaseShares: 20,
+      existingBasePrice: "105.00",
+    });
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.preview.autoRetainShares).toBe(1);
+    expect(outcome.preview.retainShares).toBe(0);
+    expect(outcome.preview.sellShares).toBe(10);
+    expect(outcome.preview.newBaseProfitPool).toBe("160.00");
+    expect(outcome.preview.newBaseShares).toBe(20);
+    expect(outcome.preview.newBasePrice).toBe("105.00");
+  });
 });
