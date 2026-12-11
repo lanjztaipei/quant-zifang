@@ -79,11 +79,11 @@ def test_lifespan_initializes_resources_logging_and_ca_bundle_once(
 
     monkeypatch.setattr("app.main.ensure_ascii_ca_bundle", fake_ensure_ca)
 
-    nested_data_dir = tmp_path / "nested" / "data"
     cfg = Settings(
         env="prod",
+        app_mode="self_hosted",
         log_level="DEBUG",
-        data_dir=nested_data_dir,
+        database_url=Settings.from_env().database_url,
         cors_origins=("https://app.example.com",),
     )
     app = create_app(settings=cfg, fetcher=FakeMarketDataFetcher())
@@ -91,13 +91,14 @@ def test_lifespan_initializes_resources_logging_and_ca_bundle_once(
     assert app.debug is False
     # Lifespan has not started yet at app creation time
     assert ca_calls == 0
-    assert not nested_data_dir.exists()
 
     with caplog.at_level(logging.INFO, logger="app"), TestClient(app) as client:
         assert ca_calls == 1
-        assert nested_data_dir.is_dir()
         assert logging.getLogger("app").level == logging.DEBUG
         assert app.state.settings is cfg
+        assert app.state.db_engine is not None
+        assert app.state.db_session_factory is not None
+        assert app.state.atr_cache_repo is not None
         assert app.state.market_provider is not None
         assert app.state.holdings_repo is not None
 

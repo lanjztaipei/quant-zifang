@@ -106,10 +106,6 @@ class Settings(BaseSettings):
         default="INFO",
         validation_alias=AliasChoices("LOG_LEVEL", "ZIFANG_LOG_LEVEL"),
     )
-    data_dir: Path = Field(
-        default=Path("data"),
-        validation_alias=AliasChoices("DATA_DIR", "ZIFANG_DATA_DIR"),
-    )
     database_url: str = Field(
         default=DEFAULT_DATABASE_URL,
         validation_alias=AliasChoices("DATABASE_URL", "ZIFANG_DATABASE_URL"),
@@ -180,18 +176,6 @@ class Settings(BaseSettings):
     def _normalize_log_level(cls, value: Any) -> Any:
         if isinstance(value, str):
             return value.strip().upper()
-        return value
-
-    @field_validator("data_dir", mode="before")
-    @classmethod
-    def _validate_data_dir(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                raise ValueError("DATA_DIR must not be empty")
-            return Path(stripped)
-        if isinstance(value, Path) and not str(value).strip():
-            raise ValueError("DATA_DIR must not be empty")
         return value
 
     @field_validator("cors_origins", mode="before")

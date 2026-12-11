@@ -16,8 +16,6 @@ _SETTINGS_ENV_KEYS = (
     "ZIFANG_APP_MODE",
     "LOG_LEVEL",
     "ZIFANG_LOG_LEVEL",
-    "DATA_DIR",
-    "ZIFANG_DATA_DIR",
     "DATABASE_URL",
     "ZIFANG_DATABASE_URL",
     "DB_POOL_SIZE",
@@ -48,7 +46,6 @@ def test_settings_defaults_without_env_file(clean_settings_env: None) -> None:
     assert cfg.env == "dev"
     assert cfg.app_mode == "self_hosted"
     assert cfg.log_level == "INFO"
-    assert cfg.data_dir == Path("data")
     assert cfg.database_url == DEFAULT_DATABASE_URL
     assert cfg.db_pool_size == 5
     assert cfg.db_max_overflow == 10
@@ -69,8 +66,9 @@ def test_settings_loads_dotenv_and_env_overrides_dotenv(
         "\n".join(
             [
                 "ENV=prod",
+                "APP_MODE=demo",
                 "LOG_LEVEL=debug",
-                "DATA_DIR=custom_data",
+                "DATABASE_URL=postgresql://u:p@db.local:5432/demo_db",
                 "CORS_ORIGINS=https://app.example.com, http://localhost:5173",
                 "UNRELATED_FRONTEND_VAR=ignored",
             ]
@@ -81,16 +79,17 @@ def test_settings_loads_dotenv_and_env_overrides_dotenv(
 
     cfg = Settings.from_env(env_file=dotenv)
     assert cfg.env == "prod"
+    assert cfg.app_mode == "demo"
     assert cfg.log_level == "DEBUG"
-    assert cfg.data_dir == Path("custom_data")
+    assert cfg.database_url == "postgresql+psycopg://u:p@db.local:5432/demo_db"
     assert cfg.cors_origins == ("https://app.example.com", "http://localhost:5173")
 
     # Process environment variable must override .env file
     monkeypatch.setenv("LOG_LEVEL", "warning")
-    monkeypatch.setenv("DATA_DIR", "env_override_data")
+    monkeypatch.setenv("APP_MODE", "self_hosted")
     cfg_override = Settings.from_env(env_file=dotenv)
     assert cfg_override.log_level == "WARNING"
-    assert cfg_override.data_dir == Path("env_override_data")
+    assert cfg_override.app_mode == "self_hosted"
     assert cfg_override.env == "prod"
 
 
@@ -99,8 +98,9 @@ def test_settings_supports_zifang_prefix_aliases_and_json_cors(
     clean_settings_env: None,
 ) -> None:
     monkeypatch.setenv("ZIFANG_ENV", "PROD")
+    monkeypatch.setenv("ZIFANG_APP_MODE", "DEMO")
     monkeypatch.setenv("ZIFANG_LOG_LEVEL", "error")
-    monkeypatch.setenv("ZIFANG_DATA_DIR", "zifang_dir")
+    monkeypatch.setenv("ZIFANG_DATABASE_URL", "postgres://user:pw@pg.internal:5432/zifang")
     monkeypatch.setenv(
         "ZIFANG_CORS_ORIGINS",
         '["https://trade.example.com", "http://127.0.0.1:5173"]',
@@ -108,8 +108,9 @@ def test_settings_supports_zifang_prefix_aliases_and_json_cors(
 
     cfg = Settings.from_env(env_file=None)
     assert cfg.env == "prod"
+    assert cfg.app_mode == "demo"
     assert cfg.log_level == "ERROR"
-    assert cfg.data_dir == Path("zifang_dir")
+    assert cfg.database_url == "postgresql+psycopg://user:pw@pg.internal:5432/zifang"
     assert cfg.cors_origins == ("https://trade.example.com", "http://127.0.0.1:5173")
 
 
@@ -127,7 +128,6 @@ def test_settings_is_immutable(clean_settings_env: None) -> None:
         ("APP_MODE", "cloud"),
         ("APP_MODE", ""),
         ("LOG_LEVEL", "VERBOSE"),
-        ("DATA_DIR", "   "),
         ("DATABASE_URL", ""),
         ("DATABASE_URL", "sqlite:///local.db"),
         ("DATABASE_URL", "mysql://user:pass@localhost/db"),
@@ -186,11 +186,11 @@ def test_settings_database_url_normalization_and_cloud_sql_socket(
 
 def test_settings_rejects_invalid_direct_types(clean_settings_env: None) -> None:
     with pytest.raises(ValidationError):
-        Settings(env="dev", log_level="INFO", data_dir=Path("data"), cors_origins=123)  # type: ignore[arg-type]
+        Settings(env="dev", log_level="INFO", cors_origins=123)  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
-        Settings(env="dev", log_level="INFO", data_dir=Path("data"), cors_origins=[123])  # type: ignore[arg-type]
+        Settings(env="dev", log_level="INFO", cors_origins=[123])  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
-        Settings(env="dev", log_level="INFO", data_dir=Path("data"), cors_origins=())
+        Settings(env="dev", log_level="INFO", cors_origins=())
     with pytest.raises(ValidationError):
         Settings(database_url=123)  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
