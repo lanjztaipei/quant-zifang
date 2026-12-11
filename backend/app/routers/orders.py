@@ -1,0 +1,257 @@
+"""Async Human-in-the-Loop order review queue and broker execution routes."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, Query
+
+from app.brokers.base import (
+    BrokerAdapter,
+    OrderDraft,
+    OrderPreview,
+    OrderStatus,
+    StoredOrder,
+)
+from app.config import Settings
+from app.core.decimal_utils import ZERO, fmt_price, fmt_ratio
+from app.core.errors import ForbiddenError
+from app.dependencies import get_broker_adapter, get_settings
+from app.schemas.common import WarningSchema
+from app.schemas.orders import (
+    BrokerHealthResponse,
+    OrderDraftRequest,
+    OrderIdsRequest,
+    OrderPreviewItemSchema,
+    OrderPreviewRequest,
+    OrderPreviewResponse,
+    OrderResponse,
+    OrdersListResponse,
+    QueueOrdersRequest,
+    RejectOrderRequest,
+    SimulateFillRequest,
+    SubmitOrdersRequest,
+    SubmitOrdersResponse,
+)
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+def _fmt_dt(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _to_order_draft(item: OrderDraftRequest) -> OrderDraft:
+    return OrderDraft(
+        symbol=item.symbol,
+        side=item.side,
+        order_type=item.order_type,
+        source_kind=item.source_kind,
+        shares=item.shares,
+        trigger_price=item.trigger_price,
+        stop_price=item.stop_price,
+        limit_price=item.limit_price,
+        trail_pct=item.trail_pct,
+        outside_rth=item.outside_rth,
+        source_lot_id=item.source_lot_id,
+        grid_level=item.grid_level,
+        order_group_id=item.order_group_id,
+        parent_order_id=item.parent_order_id,
+        client_ref=item.client_ref,
+        parent_client_ref=item.parent_client_ref,
+    )
+
+
+def _to_preview_schema(preview: OrderPreview) -> OrderPreviewItemSchema:
+    return OrderPreviewItemSchema(
+        symbol=preview.symbol,
+        side=preview.side,
+        order_type=preview.order_type,
+        source_kind=preview.source_kind,
+        source_lot_id=preview.source_lot_id,
+        grid_level=preview.grid_level,
+        shares=preview.shares,
+        trigger_price=(
+            fmt_price(preview.trigger_price) if preview.trigger_price is not None else None
+        ),
+        stop_price=fmt_price(preview.stop_price) if preview.stop_price is not None else None,
+        limit_price=fmt_price(preview.limit_price) if preview.limit_price is not None else None,
+        trail_pct=fmt_ratio(preview.trail_pct) if preview.trail_pct is not None else None,
+        outside_rth=preview.outside_rth,
+        reference_price=fmt_price(preview.reference_price),
+        estimated_notional=fmt_price(preview.estimated_notional),
+        warnings=[WarningSchema(code=w.code, message=w.message) for w in preview.warnings],
+    )
+
+
+def _to_order_response(order: StoredOrder) -> OrderResponse:
+    return OrderResponse(
+        id=order.id,
+        order_group_id=order.order_group_id,
+        parent_order_id=order.parent_order_id,
+        broker_name=order.broker_name,
+        broker_order_id=order.broker_order_id,
+        idempotency_key=order.idempotency_key,
+        symbol=order.symbol,
+        side=order.side,
+        order_type=order.order_type,
+        source_kind=order.source_kind,
+        source_lot_id=order.source_lot_id,
+        grid_level=order.grid_level,
+        shares=order.shares,
+        trigger_price=(fmt_price(order.trigger_price) if order.trigger_price is not None else None),
+        stop_price=fmt_price(order.stop_price) if order.stop_price is not None else None,
+        limit_price=fmt_price(order.limit_price) if order.limit_price is not None else None,
+        trail_pct=fmt_ratio(order.trail_pct) if order.trail_pct is not None else None,
+        outside_rth=order.outside_rth,
+        estimated_notional=(
+            fmt_price(order.estimated_notional) if order.estimated_notional is not None else None
+        ),
+        status=order.status,
+        filled_price=fmt_price(order.filled_price) if order.filled_price is not None else None,
+        filled_shares=order.filled_shares,
+        rejection_reason=order.rejection_reason,
+        created_at=order.created_at.isoformat(),
+        reviewed_at=_fmt_dt(order.reviewed_at),
+        submitted_at=_fmt_dt(order.submitted_at),
+        filled_at=_fmt_dt(order.filled_at),
+        cancelled_at=_fmt_dt(order.cancelled_at),
+        updated_at=order.updated_at.isoformat(),
+    )
+
+
+@router.get("/broker/health", response_model=BrokerHealthResponse)
+async def get_broker_health(
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> BrokerHealthResponse:
+    health = await broker.health_check()
+    return BrokerHealthResponse(
+        broker=health.broker,
+        connected=health.connected,
+        mode=health.mode,
+        stage_only=health.stage_only,
+        message=health.message,
+    )
+
+
+@router.post("/preview", response_model=OrderPreviewResponse)
+async def preview_orders(
+    payload: OrderPreviewRequest,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrderPreviewResponse:
+    drafts = [_to_order_draft(item) for item in payload.orders]
+    previews = await broker.preview_orders(drafts)
+    total_notional = sum((item.estimated_notional for item in previews), Decimal(ZERO))
+    return OrderPreviewResponse(
+        previews=[_to_preview_schema(item) for item in previews],
+        total_estimated_notional=fmt_price(total_notional),
+    )
+
+
+@router.post("/queue", response_model=OrdersListResponse)
+async def queue_orders(
+    payload: QueueOrdersRequest,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrdersListResponse:
+    drafts = [_to_order_draft(item) for item in payload.orders]
+    created = await broker.queue_orders(drafts, initial_status=payload.initial_status)
+    return OrdersListResponse(orders=[_to_order_response(item) for item in created])
+
+
+@router.post("/review", response_model=OrdersListResponse)
+async def mark_orders_pending_review(
+    payload: OrderIdsRequest,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrdersListResponse:
+    updated = await broker.mark_pending_review(payload.order_ids)
+    return OrdersListResponse(orders=[_to_order_response(item) for item in updated])
+
+
+@router.post("/submit", response_model=SubmitOrdersResponse)
+async def submit_orders(
+    payload: SubmitOrdersRequest,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> SubmitOrdersResponse:
+    result = await broker.submit_orders(
+        payload.order_ids,
+        idempotency_key=payload.idempotency_key,
+    )
+    return SubmitOrdersResponse(
+        idempotency_key=result.idempotency_key,
+        idempotent_replay=result.idempotent_replay,
+        orders=[_to_order_response(item) for item in result.orders],
+    )
+
+
+@router.get("", response_model=OrdersListResponse)
+async def list_orders(
+    symbol: str | None = Query(default=None),
+    status: OrderStatus | None = Query(default=None),
+    order_group_id: str | None = Query(default=None),
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrdersListResponse:
+    orders = await broker.list_orders(
+        symbol=symbol,
+        status=status,
+        order_group_id=order_group_id,
+    )
+    return OrdersListResponse(orders=[_to_order_response(item) for item in orders])
+
+
+@router.get("/{order_id}", response_model=OrderResponse)
+async def get_order(
+    order_id: str,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrderResponse:
+    order = await broker.get_order(order_id)
+    return _to_order_response(order)
+
+
+@router.post("/{order_id}/cancel", response_model=OrderResponse)
+async def cancel_order(
+    order_id: str,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrderResponse:
+    order = await broker.cancel_order(order_id)
+    return _to_order_response(order)
+
+
+@router.post("/{order_id}/reject", response_model=OrderResponse)
+async def reject_order(
+    order_id: str,
+    payload: RejectOrderRequest,
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrderResponse:
+    order = await broker.reject_order(order_id, reason=payload.reason)
+    return _to_order_response(order)
+
+
+@router.post("/{order_id}/simulate-fill", response_model=OrderResponse)
+async def simulate_fill_order(
+    order_id: str,
+    payload: SimulateFillRequest | None = None,
+    settings: Settings = Depends(get_settings),
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrderResponse:
+    if settings.app_mode != "demo":
+        raise ForbiddenError("模擬成交僅於 demo 模式下啟用", code="DEMO_MODE_ONLY")
+    req = payload or SimulateFillRequest()
+    order = await broker.simulate_fill(
+        order_id,
+        filled_price=req.filled_price,
+        filled_shares=req.filled_shares,
+    )
+    return _to_order_response(order)
+
+
+@router.post("/{order_id}/simulate-cancel", response_model=OrderResponse)
+async def simulate_cancel_order(
+    order_id: str,
+    settings: Settings = Depends(get_settings),
+    broker: BrokerAdapter = Depends(get_broker_adapter),
+) -> OrderResponse:
+    if settings.app_mode != "demo":
+        raise ForbiddenError("模擬撤單僅於 demo 模式下啟用", code="DEMO_MODE_ONLY")
+    order = await broker.simulate_cancel(order_id)
+    return _to_order_response(order)

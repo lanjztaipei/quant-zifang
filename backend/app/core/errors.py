@@ -53,3 +53,17 @@ class MarketDataUnavailableError(DomainError):
 
     status_code = 503
     code = "MARKET_DATA_UNAVAILABLE"
+
+
+class OrderStateError(DomainError):
+    """HTTP 409 conflict when an order state transition is invalid."""
+
+    status_code = 409
+    code = "INVALID_ORDER_STATE"
+
+
+class IdempotencyConflictError(DomainError):
+    """HTTP 409 conflict when an idempotency key is reused with different orders."""
+
+    status_code = 409
+    code = "IDEMPOTENCY_CONFLICT"
