@@ -7,8 +7,10 @@ from typing import cast
 from fastapi import Depends, Request, Response
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.brokers.base import BrokerAdapter
+from app.brokers.mock_broker import MockBrokerAdapter
 from app.config import Settings
-from app.providers.base import MarketDataService
+from app.providers.base import Clock, MarketDataService
 from app.storage.demo_session import DemoSessionManager
 from app.storage.holdings_store import (
     DEFAULT_SESSION_ID,
@@ -73,3 +75,12 @@ def get_holdings_repo(
 ) -> HoldingsRepository:
     session_factory = cast(sessionmaker[Session], request.app.state.db_session_factory)
     return SqlAlchemyHoldingsStore(session_factory, session_id=session_id)
+
+
+def get_broker_adapter(
+    request: Request,
+    session_id: str = Depends(get_session_id),
+) -> BrokerAdapter:
+    session_factory = cast(sessionmaker[Session], request.app.state.db_session_factory)
+    clock = cast(Clock, request.app.state.clock)
+    return MockBrokerAdapter(session_factory, session_id=session_id, clock=clock)

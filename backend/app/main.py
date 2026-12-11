@@ -24,7 +24,7 @@ from app.providers.yfinance_provider import (
     YFinanceFetcher,
     ensure_ascii_ca_bundle,
 )
-from app.routers import calculator, demo, holdings, market
+from app.routers import calculator, demo, holdings, market, orders
 from app.storage.atr_cache_store import SqlAlchemyAtrCacheStore
 from app.storage.demo_session import SqlAlchemyDemoSessionManager
 
@@ -87,6 +87,7 @@ def create_app(
             active_fallback_fetcher = DemoSnapshotFetcher()
 
         app_instance.state.settings = resolved_settings
+        app_instance.state.clock = active_clock
         app_instance.state.db_engine = active_engine
         app_instance.state.db_session_factory = session_factory
         app_instance.state.atr_cache_repo = atr_cache_repo
@@ -172,6 +173,7 @@ def create_app(
     application.include_router(market.router, prefix="/api/v1")
     application.include_router(calculator.router, prefix="/api/v1")
     application.include_router(holdings.router, prefix="/api/v1")
+    application.include_router(orders.router, prefix="/api/v1")
 
     return application
 
