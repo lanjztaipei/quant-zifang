@@ -52,8 +52,8 @@ jobs:
           cache-dependency-glob: "backend/uv.lock"
       - run: uv python install
       - run: uv sync --frozen --only-group dev
-      - run: uv run ruff check app tests
-      - run: uv run ruff format --check app tests
+      - run: uv run ruff check app tests alembic
+      - run: uv run ruff format --check app tests alembic
 
   typecheck:
     name: Type Check (Mypy)
@@ -105,6 +105,8 @@ jobs:
           cache-dependency-glob: "backend/uv.lock"
       - run: uv python install
       - run: uv sync --frozen
+      - run: uv run alembic upgrade head
+      - run: uv run alembic downgrade base
       - run: uv run alembic upgrade head
       - run: uv run alembic check
       - run: uv run pytest --cov=app --cov-report=term-missing --cov-report=xml -v
