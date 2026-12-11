@@ -54,7 +54,8 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
             initial_price=Decimal("225.50"),
             base_ratio=Decimal("0.30"),
             grid_step_atr_mult=Decimal("0.6"),
-            trail_buffer_atr_mult=Decimal("0.1"),
+            trail_buffer_atr_mult=Decimal("0.15"),
+            stop_limit_slippage_atr_mult=Decimal("0.05"),
             take_profit_atr_mult=Decimal("0.5"),
             max_depth_atr_mult=Decimal("6"),
             realized_profit=Decimal("123.45"),
@@ -119,6 +120,8 @@ def test_postgres_schema_decimal_precision_and_constraints(db_session_factory) -
         assert fetched.budget == Decimal("10000.00")
         assert fetched.base_ratio == Decimal("0.30")
         assert str(fetched.grid_step_atr_mult) == "0.6"
+        assert str(fetched.trail_buffer_atr_mult) == "0.15"
+        assert str(fetched.stop_limit_slippage_atr_mult) == "0.05"
         assert fetched.atr_14_pct == Decimal("0.023456")
         assert len(fetched.lots) == 1
         assert fetched.lots[0].price == Decimal("225.50")

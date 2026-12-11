@@ -19,6 +19,7 @@ interface FormState {
   base_ratio_pct: string;
   grid_step_atr_mult: string;
   trail_buffer_atr_mult: string;
+  stop_limit_slippage_atr_mult: string;
   take_profit_atr_mult: string;
   max_depth_atr_mult: string;
   realized_profit: string;
@@ -41,6 +42,7 @@ function buildInitialState(
       base_ratio_pct: ratioToPctInput(holding.base_ratio, "30"),
       grid_step_atr_mult: holding.grid_step_atr_mult,
       trail_buffer_atr_mult: holding.trail_buffer_atr_mult,
+      stop_limit_slippage_atr_mult: holding.stop_limit_slippage_atr_mult,
       take_profit_atr_mult: holding.take_profit_atr_mult,
       max_depth_atr_mult: holding.max_depth_atr_mult,
       realized_profit: holding.realized_profit,
@@ -57,7 +59,8 @@ function buildInitialState(
     initial_price: "",
     base_ratio_pct: "30",
     grid_step_atr_mult: "0.6",
-    trail_buffer_atr_mult: "0.1",
+    trail_buffer_atr_mult: "0.15",
+    stop_limit_slippage_atr_mult: "0.05",
     take_profit_atr_mult: "0.5",
     max_depth_atr_mult: "6",
     realized_profit: "0",
@@ -178,6 +181,7 @@ export function UpsertHoldingModal({
         base_ratio: baseRatio,
         grid_step_atr_mult: form.grid_step_atr_mult.trim(),
         trail_buffer_atr_mult: form.trail_buffer_atr_mult.trim(),
+        stop_limit_slippage_atr_mult: form.stop_limit_slippage_atr_mult.trim(),
         take_profit_atr_mult: form.take_profit_atr_mult.trim(),
         max_depth_atr_mult: form.max_depth_atr_mult.trim(),
         realized_profit: form.realized_profit.trim() || "0",
@@ -354,7 +358,7 @@ export function UpsertHoldingModal({
           </div>
 
           {/* ATR Multipliers */}
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-5">
             <div>
               <label
                 htmlFor="holding-grid-step"
@@ -389,6 +393,25 @@ export function UpsertHoldingModal({
                 value={form.trail_buffer_atr_mult}
                 onChange={(e) =>
                   updateField({ trail_buffer_atr_mult: e.target.value })
+                }
+                className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="holding-stop-limit-mult"
+                className="block text-xs font-medium text-slate-700"
+              >
+                限價滑點倍數
+              </label>
+              <input
+                id="holding-stop-limit-mult"
+                type="number"
+                step="any"
+                required
+                value={form.stop_limit_slippage_atr_mult}
+                onChange={(e) =>
+                  updateField({ stop_limit_slippage_atr_mult: e.target.value })
                 }
                 className="tabular-nums mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />

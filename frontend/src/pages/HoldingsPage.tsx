@@ -455,7 +455,8 @@ export function HoldingsPage() {
                     </strong>
                     <span className="mx-1.5 text-slate-300">|</span>
                     倍數（Step {holding.grid_step_atr_mult}x / Trail{" "}
-                    {holding.trail_buffer_atr_mult}x / TP{" "}
+                    {holding.trail_buffer_atr_mult}x / Slip{" "}
+                    {holding.stop_limit_slippage_atr_mult}x / TP{" "}
                     {holding.take_profit_atr_mult}x / Depth{" "}
                     {holding.max_depth_atr_mult}x）
                   </p>

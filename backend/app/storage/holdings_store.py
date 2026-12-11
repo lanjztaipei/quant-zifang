@@ -58,6 +58,7 @@ class StoredHolding:
     base_ratio: Decimal
     grid_step_atr_mult: Decimal
     trail_buffer_atr_mult: Decimal
+    stop_limit_slippage_atr_mult: Decimal
     take_profit_atr_mult: Decimal
     max_depth_atr_mult: Decimal
     realized_profit: Decimal
@@ -76,6 +77,7 @@ class StoredHolding:
             "base_ratio": str(self.base_ratio),
             "grid_step_atr_mult": str(self.grid_step_atr_mult),
             "trail_buffer_atr_mult": str(self.trail_buffer_atr_mult),
+            "stop_limit_slippage_atr_mult": str(self.stop_limit_slippage_atr_mult),
             "take_profit_atr_mult": str(self.take_profit_atr_mult),
             "max_depth_atr_mult": str(self.max_depth_atr_mult),
             "realized_profit": fmt_price(self.realized_profit),
@@ -113,6 +115,7 @@ class HoldingsRepository(Protocol):
         trail_buffer_atr_mult: Decimal,
         take_profit_atr_mult: Decimal,
         max_depth_atr_mult: Decimal,
+        stop_limit_slippage_atr_mult: Decimal = Decimal("0.05"),
         realized_profit: Any = UNSET,
         base_profit_pool: Any = UNSET,
         atr_14_pct: Any = UNSET,
@@ -173,6 +176,7 @@ def _to_stored_holding(model: HoldingModel) -> StoredHolding:
         base_ratio=model.base_ratio,
         grid_step_atr_mult=model.grid_step_atr_mult,
         trail_buffer_atr_mult=model.trail_buffer_atr_mult,
+        stop_limit_slippage_atr_mult=model.stop_limit_slippage_atr_mult,
         take_profit_atr_mult=model.take_profit_atr_mult,
         max_depth_atr_mult=model.max_depth_atr_mult,
         realized_profit=model.realized_profit,
@@ -258,6 +262,7 @@ class SqlAlchemyHoldingsStore:
         trail_buffer_atr_mult: Decimal,
         take_profit_atr_mult: Decimal,
         max_depth_atr_mult: Decimal,
+        stop_limit_slippage_atr_mult: Decimal = Decimal("0.05"),
         realized_profit: Any = UNSET,
         base_profit_pool: Any = UNSET,
         atr_14_pct: Any = UNSET,
@@ -321,6 +326,7 @@ class SqlAlchemyHoldingsStore:
                 base_ratio=base_ratio,
                 grid_step_atr_mult=grid_step_atr_mult,
                 trail_buffer_atr_mult=trail_buffer_atr_mult,
+                stop_limit_slippage_atr_mult=stop_limit_slippage_atr_mult,
                 take_profit_atr_mult=take_profit_atr_mult,
                 max_depth_atr_mult=max_depth_atr_mult,
                 realized_profit=effective_realized_profit,
@@ -354,6 +360,7 @@ class SqlAlchemyHoldingsStore:
                     base_ratio=base_ratio,
                     grid_step_atr_mult=grid_step_atr_mult,
                     trail_buffer_atr_mult=trail_buffer_atr_mult,
+                    stop_limit_slippage_atr_mult=stop_limit_slippage_atr_mult,
                     take_profit_atr_mult=take_profit_atr_mult,
                     max_depth_atr_mult=max_depth_atr_mult,
                     realized_profit=rounded_realized_profit,
@@ -371,6 +378,7 @@ class SqlAlchemyHoldingsStore:
                 model.base_ratio = base_ratio
                 model.grid_step_atr_mult = grid_step_atr_mult
                 model.trail_buffer_atr_mult = trail_buffer_atr_mult
+                model.stop_limit_slippage_atr_mult = stop_limit_slippage_atr_mult
                 model.take_profit_atr_mult = take_profit_atr_mult
                 model.max_depth_atr_mult = max_depth_atr_mult
                 model.realized_profit = rounded_realized_profit

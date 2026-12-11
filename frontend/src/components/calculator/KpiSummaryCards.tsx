@@ -234,6 +234,14 @@ export function KpiSummaryCards({ result }: KpiSummaryCardsProps) {
           </strong>
         </span>
         <span>
+          <span className="font-mono text-slate-400">
+            stop_limit_slippage_pct
+          </span>{" "}
+          <strong className="tabular-nums font-mono text-slate-900">
+            {formatPercent(summary.stop_limit_slippage_pct)}
+          </strong>
+        </span>
+        <span>
           <span className="font-mono text-slate-400">take_profit_pct</span>{" "}
           <strong className="tabular-nums font-mono text-slate-900">
             {formatPercent(summary.take_profit_pct)}

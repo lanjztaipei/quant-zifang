@@ -46,6 +46,7 @@ class SeedHolding:
     base_ratio: Decimal
     grid_step_atr_mult: Decimal
     trail_buffer_atr_mult: Decimal
+    stop_limit_slippage_atr_mult: Decimal
     take_profit_atr_mult: Decimal
     max_depth_atr_mult: Decimal
     realized_profit: Decimal
@@ -64,7 +65,8 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         initial_price=Decimal("228.50"),
         base_ratio=Decimal("0.30"),
         grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
+        trail_buffer_atr_mult=Decimal("0.15"),
+        stop_limit_slippage_atr_mult=Decimal("0.05"),
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("485.60"),
@@ -103,7 +105,8 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         initial_price=Decimal("176.40"),
         base_ratio=Decimal("0.30"),
         grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
+        trail_buffer_atr_mult=Decimal("0.15"),
+        stop_limit_slippage_atr_mult=Decimal("0.05"),
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("210.00"),
@@ -135,7 +138,8 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         initial_price=Decimal("418.00"),
         base_ratio=Decimal("0.30"),
         grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
+        trail_buffer_atr_mult=Decimal("0.15"),
+        stop_limit_slippage_atr_mult=Decimal("0.05"),
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("0.00"),
@@ -160,7 +164,8 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         initial_price=Decimal("142.00"),
         base_ratio=Decimal("0.30"),
         grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
+        trail_buffer_atr_mult=Decimal("0.15"),
+        stop_limit_slippage_atr_mult=Decimal("0.05"),
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("1120.50"),
@@ -199,7 +204,8 @@ DEMO_HOLDING_SEEDS: Final[tuple[SeedHolding, ...]] = (
         initial_price=Decimal("52.40"),
         base_ratio=Decimal("0.35"),
         grid_step_atr_mult=Decimal("0.6"),
-        trail_buffer_atr_mult=Decimal("0.1"),
+        trail_buffer_atr_mult=Decimal("0.15"),
+        stop_limit_slippage_atr_mult=Decimal("0.05"),
         take_profit_atr_mult=Decimal("0.5"),
         max_depth_atr_mult=Decimal("6"),
         realized_profit=Decimal("95.20"),
@@ -302,6 +308,7 @@ class SqlAlchemyDemoSessionManager:
                 base_ratio=seed.base_ratio,
                 grid_step_atr_mult=seed.grid_step_atr_mult,
                 trail_buffer_atr_mult=seed.trail_buffer_atr_mult,
+                stop_limit_slippage_atr_mult=seed.stop_limit_slippage_atr_mult,
                 take_profit_atr_mult=seed.take_profit_atr_mult,
                 max_depth_atr_mult=seed.max_depth_atr_mult,
                 realized_profit=seed.realized_profit,

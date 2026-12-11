@@ -56,7 +56,8 @@ class StrategyInput:
     atr_50_pct: Decimal
     base_ratio: Decimal = Decimal("0.30")
     grid_step_atr_mult: Decimal = Decimal("0.6")
-    trail_buffer_atr_mult: Decimal = Decimal("0.1")
+    trail_buffer_atr_mult: Decimal = Decimal("0.15")
+    stop_limit_slippage_atr_mult: Decimal = Decimal("0.05")
     take_profit_atr_mult: Decimal = Decimal("0.5")
     max_depth_atr_mult: Decimal = Decimal("6")
     realized_profit: Decimal = ZERO
@@ -121,6 +122,7 @@ class StrategyParamsSummary:
     effective_atr_pct: Decimal
     grid_step_pct: Decimal
     trail_buffer_pct: Decimal
+    stop_limit_slippage_pct: Decimal
     take_profit_pct: Decimal
     total_grid_levels: int
     remaining_grid_levels: int
@@ -191,6 +193,7 @@ def validate_core_params(
     base_ratio: Decimal,
     grid_step_atr_mult: Decimal,
     trail_buffer_atr_mult: Decimal,
+    stop_limit_slippage_atr_mult: Decimal = Decimal("0.05"),
     take_profit_atr_mult: Decimal,
     max_depth_atr_mult: Decimal,
     realized_profit: Decimal,
@@ -203,6 +206,7 @@ def validate_core_params(
         (base_ratio, "base_ratio"),
         (grid_step_atr_mult, "grid_step_atr_mult"),
         (trail_buffer_atr_mult, "trail_buffer_atr_mult"),
+        (stop_limit_slippage_atr_mult, "stop_limit_slippage_atr_mult"),
         (take_profit_atr_mult, "take_profit_atr_mult"),
         (max_depth_atr_mult, "max_depth_atr_mult"),
         (realized_profit, "realized_profit"),
@@ -220,6 +224,8 @@ def validate_core_params(
         raise ValidationError("grid_step_atr_mult 必須大於 0")
     if trail_buffer_atr_mult < ZERO:
         raise ValidationError("trail_buffer_atr_mult 必須大於或等於 0")
+    if stop_limit_slippage_atr_mult < ZERO:
+        raise ValidationError("stop_limit_slippage_atr_mult 必須大於或等於 0")
     if take_profit_atr_mult <= ZERO:
         raise ValidationError("take_profit_atr_mult 必須大於 0")
     if max_depth_atr_mult <= ZERO:
@@ -308,6 +314,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         base_ratio=strategy_input.base_ratio,
         grid_step_atr_mult=strategy_input.grid_step_atr_mult,
         trail_buffer_atr_mult=strategy_input.trail_buffer_atr_mult,
+        stop_limit_slippage_atr_mult=strategy_input.stop_limit_slippage_atr_mult,
         take_profit_atr_mult=strategy_input.take_profit_atr_mult,
         max_depth_atr_mult=strategy_input.max_depth_atr_mult,
         realized_profit=strategy_input.realized_profit,
@@ -328,6 +335,9 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
         effective_budget = strategy_input.budget + strategy_input.realized_profit
         trail_buffer_pct = round_trail_pct(
             strategy_input.trail_buffer_atr_mult * strategy_input.atr_14_pct
+        )
+        stop_limit_slippage_pct = (
+            strategy_input.stop_limit_slippage_atr_mult * strategy_input.atr_14_pct
         )
         take_profit_pct = strategy_input.take_profit_atr_mult * strategy_input.atr_14_pct
         trail_buffer_pct_formatted = round_ratio(trail_buffer_pct)
@@ -369,6 +379,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             effective_lots = list(strategy_input.holdings)
 
         buy_slippage_factor = ONE + trail_buffer_pct
+        buy_stop_limit_factor = ONE + stop_limit_slippage_pct
         sell_midpoint_factor = ONE - HALF * trail_buffer_pct
 
         # Computed lots (parent TP sell order + reverse buy child order).
@@ -423,7 +434,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             running_pool = available_base_pool - Decimal(retain_shares) * estimated_exit_price
             buy_trigger_price = round_price(lot_take_profit_price * (ONE - grid_step_pct))
             buy_max_price = round_price(buy_trigger_price * buy_slippage_factor)
-            buy_stop_limit_price = round_price(buy_max_price * buy_slippage_factor)
+            buy_stop_limit_price = round_price(buy_max_price * buy_stop_limit_factor)
             computed_by_index[lot_index] = ComputedLot(
                 id=lot.id,
                 type="grid",
@@ -490,7 +501,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
                 level = filled_grid_count + step
                 buy_trigger_price = round_price(anchor_price * (step_retention_factor**level))
                 buy_max_price = round_price(buy_trigger_price * buy_slippage_factor)
-                buy_stop_limit_price = round_price(buy_max_price * buy_slippage_factor)
+                buy_stop_limit_price = round_price(buy_max_price * buy_stop_limit_factor)
                 target_cumulative_capital = (
                     effective_budget
                     if step == remaining_grid_levels
@@ -562,6 +573,7 @@ def compute_strategy(strategy_input: StrategyInput) -> StrategyResult:
             effective_atr_pct=round_ratio(effective_atr_pct),
             grid_step_pct=round_ratio(grid_step_pct),
             trail_buffer_pct=trail_buffer_pct_formatted,
+            stop_limit_slippage_pct=round_ratio(stop_limit_slippage_pct),
             take_profit_pct=round_ratio(take_profit_pct),
             total_grid_levels=total_grid_levels,
             remaining_grid_levels=remaining_grid_levels,

@@ -70,6 +70,7 @@ class HoldingModel(Base):
     base_ratio: Mapped[Decimal] = mapped_column(EXACT_DECIMAL, nullable=False)
     grid_step_atr_mult: Mapped[Decimal] = mapped_column(EXACT_DECIMAL, nullable=False)
     trail_buffer_atr_mult: Mapped[Decimal] = mapped_column(EXACT_DECIMAL, nullable=False)
+    stop_limit_slippage_atr_mult: Mapped[Decimal] = mapped_column(EXACT_DECIMAL, nullable=False)
     take_profit_atr_mult: Mapped[Decimal] = mapped_column(EXACT_DECIMAL, nullable=False)
     max_depth_atr_mult: Mapped[Decimal] = mapped_column(EXACT_DECIMAL, nullable=False)
     realized_profit: Mapped[Decimal] = mapped_column(

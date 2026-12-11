@@ -26,6 +26,7 @@ class HoldingResponse(BaseModel):
     base_ratio: str
     grid_step_atr_mult: str
     trail_buffer_atr_mult: str
+    stop_limit_slippage_atr_mult: str
     take_profit_atr_mult: str
     max_depth_atr_mult: str
     realized_profit: str
@@ -46,7 +47,8 @@ class UpsertHoldingRequest(BaseModel):
     initial_price: DecimalInput
     base_ratio: DecimalInput = Decimal("0.30")
     grid_step_atr_mult: DecimalInput = Decimal("0.6")
-    trail_buffer_atr_mult: DecimalInput = Decimal("0.1")
+    trail_buffer_atr_mult: DecimalInput = Decimal("0.15")
+    stop_limit_slippage_atr_mult: DecimalInput = Decimal("0.05")
     take_profit_atr_mult: DecimalInput = Decimal("0.5")
     max_depth_atr_mult: DecimalInput = Decimal("6")
     realized_profit: DecimalInput | None = None

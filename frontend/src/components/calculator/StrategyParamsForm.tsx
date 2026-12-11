@@ -240,6 +240,14 @@ export function StrategyParamsForm({
               onChange={(v) => onChange({ trail_buffer_atr_mult: v })}
             />
             <NumberInput
+              id="param-stop-limit-slippage"
+              label="止損限價滑點倍數"
+              specKey="stop_limit_slippage_atr_mult"
+              step="0.01"
+              value={form.stop_limit_slippage_atr_mult}
+              onChange={(v) => onChange({ stop_limit_slippage_atr_mult: v })}
+            />
+            <NumberInput
               id="param-take-profit"
               label="停利間距倍數"
               specKey="take_profit_atr_mult"
