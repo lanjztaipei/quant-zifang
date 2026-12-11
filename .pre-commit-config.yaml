@@ -10,8 +10,16 @@ repos:
       - id: check-json
       - id: check-merge-conflict
       - id: check-added-large-files
-        args: [--maxkb=1000]
+        args: [--maxkb=500]
       - id: detect-private-key
+      - id: mixed-line-ending
+        name: mixed line ending (LF)
+        args: [--fix=lf]
+        exclude: \.(bat|cmd|ps1)$
+      - id: mixed-line-ending
+        name: mixed line ending (CRLF for Windows scripts)
+        args: [--fix=crlf]
+        files: \.(bat|cmd|ps1)$
 
   - repo: local
     hooks:

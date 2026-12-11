@@ -1,4 +1,4 @@
-"""Shared pytest fixtures and test doubles (all mocked, no network)."""
+"""Shared pytest fixtures and test doubles (PostgreSQL + mocked market data, no network)."""
 
 from __future__ import annotations
 
@@ -9,11 +9,18 @@ from pathlib import Path
 from typing import Protocol
 
 import pytest
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import Settings
+from app.config import AppMode, Settings
 from app.core.atr import OHLCBar
+from app.db.session import create_db_engine, create_session_factory
 from app.main import create_app
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 class FixedClock:
@@ -41,11 +48,52 @@ class ClientFactory(Protocol):
         clock: FixedClock | None = None,
         fetcher: FakeMarketDataFetcher | None = None,
         cors_origins: tuple[str, ...] = ("http://localhost:5173",),
+        app_mode: AppMode = "self_hosted",
     ) -> TestClient: ...
 
 
+def _truncate_all_tables(engine: Engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "TRUNCATE TABLE order_submissions, orders, holding_lots, "
+                "holdings, demo_sessions, atr_cache CASCADE"
+            )
+        )
+
+
+@pytest.fixture(scope="session")
+def db_engine() -> Iterator[Engine]:
+    settings = Settings.from_env()
+    engine = create_db_engine(settings)
+
+    alembic_cfg = AlembicConfig(str(_BACKEND_DIR / "alembic.ini"))
+    alembic_cfg.set_main_option("sqlalchemy.url", settings.database_url)
+    with engine.begin() as conn:
+        alembic_cfg.attributes["connection"] = conn
+        alembic_command.upgrade(alembic_cfg, "head")
+
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
-def make_client(tmp_path: Path) -> Iterator[ClientFactory]:
+def clean_db(db_engine: Engine) -> Iterator[None]:
+    _truncate_all_tables(db_engine)
+    yield
+    _truncate_all_tables(db_engine)
+
+
+@pytest.fixture
+def db_session_factory(db_engine: Engine, clean_db: None) -> sessionmaker[Session]:
+    return create_session_factory(db_engine)
+
+
+@pytest.fixture
+def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
+    base_settings = Settings.from_env()
     with ExitStack() as stack:
 
         def _factory(
@@ -53,17 +101,20 @@ def make_client(tmp_path: Path) -> Iterator[ClientFactory]:
             clock: FixedClock | None = None,
             fetcher: FakeMarketDataFetcher | None = None,
             cors_origins: tuple[str, ...] = ("http://localhost:5173",),
+            app_mode: AppMode = "self_hosted",
         ) -> TestClient:
             settings = Settings(
                 env="dev",
+                app_mode=app_mode,
                 log_level="INFO",
-                data_dir=tmp_path,
+                database_url=base_settings.database_url,
                 cors_origins=cors_origins,
             )
             app = create_app(
                 settings=settings,
                 clock=clock or FixedClock(datetime(2026, 11, 23, 16, 0, tzinfo=UTC)),
                 fetcher=fetcher or FakeMarketDataFetcher(),
+                engine=db_engine,
             )
             return stack.enter_context(TestClient(app))
 

@@ -10,10 +10,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import Settings
 from app.core.errors import DomainError
+from app.db.session import create_db_engine, create_session_factory
 from app.providers.base import Clock, MarketDataFetcher, SystemClock
 from app.providers.yfinance_provider import (
     MarketDataProvider,
@@ -21,7 +23,8 @@ from app.providers.yfinance_provider import (
     ensure_ascii_ca_bundle,
 )
 from app.routers import calculator, holdings, market
-from app.storage.holdings_store import JsonHoldingsStore
+from app.storage.atr_cache_store import SqlAlchemyAtrCacheStore
+from app.storage.holdings_store import DEFAULT_SESSION_ID, SqlAlchemyHoldingsStore
 
 logger = logging.getLogger("app")
 
@@ -57,6 +60,7 @@ def create_app(
     settings: Settings | None = None,
     clock: Clock | None = None,
     fetcher: MarketDataFetcher | None = None,
+    engine: Engine | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings.from_env()
     active_clock = clock or SystemClock()
@@ -65,29 +69,39 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         _configure_logging(resolved_settings)
-        resolved_settings.data_dir.mkdir(parents=True, exist_ok=True)
         ca_bundle = ensure_ascii_ca_bundle()
         if ca_bundle is not None:
             logger.info("Configured ASCII CURL_CA_BUNDLE at %s", ca_bundle)
 
+        owns_engine = engine is None
+        active_engine = engine if engine is not None else create_db_engine(resolved_settings)
+        session_factory = create_session_factory(active_engine)
+        atr_cache_repo = SqlAlchemyAtrCacheStore(session_factory)
+
         app_instance.state.settings = resolved_settings
+        app_instance.state.db_engine = active_engine
+        app_instance.state.db_session_factory = session_factory
+        app_instance.state.atr_cache_repo = atr_cache_repo
         app_instance.state.market_provider = MarketDataProvider(
             fetcher=active_fetcher,
-            cache_path=resolved_settings.data_dir / "atr_cache.json",
+            cache_repo=atr_cache_repo,
             clock=active_clock,
         )
-        app_instance.state.holdings_repo = JsonHoldingsStore(
-            resolved_settings.data_dir / "holdings.json"
+        app_instance.state.holdings_repo = SqlAlchemyHoldingsStore(
+            session_factory,
+            session_id=DEFAULT_SESSION_ID,
         )
         logger.info(
-            "Quant Zifang API started (env=%s, log_level=%s, data_dir=%s)",
+            "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s)",
             resolved_settings.env,
+            resolved_settings.app_mode,
             resolved_settings.log_level,
-            resolved_settings.data_dir,
         )
         try:
             yield
         finally:
+            if owns_engine:
+                active_engine.dispose()
             logger.info("Quant Zifang API shutting down")
 
     application = FastAPI(

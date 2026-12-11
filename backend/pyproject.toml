@@ -8,7 +8,6 @@ dependencies = [
     "certifi>=2024.8.30",
     "exchange-calendars>=4.5.0",
     "fastapi>=0.115.0",
-    "filelock>=3.16.0",
     "pandas>=2.2.0",
     "psycopg[binary]>=3.2.0",
     "pydantic>=2.9.0",
@@ -48,6 +47,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "tests"]
+known-third-party = ["alembic"]
 
 [tool.ruff.format]
 line-ending = "lf"

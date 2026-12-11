@@ -1,14 +1,17 @@
-"""Holdings repository protocol and JSON-backed implementation."""
+"""Holdings repository protocol and SQLAlchemy 2.0 PostgreSQL implementation."""
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Final, Literal, Protocol, cast
 
-from app.core.decimal_utils import ZERO, fmt_price, fmt_ratio, round_price, round_ratio, to_decimal
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload, sessionmaker
+
+from app.core.decimal_utils import ZERO, fmt_price, fmt_ratio, round_price, round_ratio
 from app.core.errors import BaseLotExistsError, NotFoundError, ValidationError
 from app.core.strategy import (
     compute_initial_base_shares,
@@ -18,15 +21,19 @@ from app.core.strategy import (
     validate_lot_fields,
     validate_symbol,
 )
-from app.storage.json_store import JsonFileStore
+from app.db.models import HoldingLotModel, HoldingModel
 
-UNSET = object()
+UNSET: Final[object] = object()
+DEFAULT_SESSION_ID: Final[str] = "default"
+
+LotType = Literal["base", "grid"]
+AtrSource = Literal["fetched", "manual"]
 
 
 @dataclass(frozen=True)
 class StoredLot:
     id: str
-    type: Literal["base", "grid"]
+    type: LotType
     price: Decimal
     shares: int
     filled_at: str | None = None
@@ -41,17 +48,6 @@ class StoredLot:
             "filled_at": self.filled_at,
             "note": self.note,
         }
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> StoredLot:
-        return cls(
-            id=str(raw["id"]),
-            type=raw["type"],
-            price=to_decimal(raw["price"], "lot.price"),
-            shares=int(raw["shares"]),
-            filled_at=raw.get("filled_at"),
-            note=raw.get("note"),
-        )
 
 
 @dataclass(frozen=True)
@@ -68,7 +64,7 @@ class StoredHolding:
     base_profit_pool: Decimal
     atr_14_pct: Decimal | None
     atr_50_pct: Decimal | None
-    atr_source: Literal["fetched", "manual"] | None
+    atr_source: AtrSource | None
     atr_date: str | None
     lots: tuple[StoredLot, ...]
 
@@ -90,34 +86,6 @@ class StoredHolding:
             "atr_date": self.atr_date,
             "lots": [lot.to_dict() for lot in self.lots],
         }
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> StoredHolding:
-        return cls(
-            symbol=str(raw["symbol"]),
-            budget=to_decimal(raw["budget"], "budget"),
-            initial_price=to_decimal(raw["initial_price"], "initial_price"),
-            base_ratio=to_decimal(raw["base_ratio"], "base_ratio"),
-            grid_step_atr_mult=to_decimal(raw["grid_step_atr_mult"], "grid_step_atr_mult"),
-            trail_buffer_atr_mult=to_decimal(raw["trail_buffer_atr_mult"], "trail_buffer_atr_mult"),
-            take_profit_atr_mult=to_decimal(raw["take_profit_atr_mult"], "take_profit_atr_mult"),
-            max_depth_atr_mult=to_decimal(raw["max_depth_atr_mult"], "max_depth_atr_mult"),
-            realized_profit=to_decimal(raw.get("realized_profit", "0"), "realized_profit"),
-            base_profit_pool=to_decimal(raw.get("base_profit_pool", "0"), "base_profit_pool"),
-            atr_14_pct=(
-                to_decimal(raw["atr_14_pct"], "atr_14_pct")
-                if raw.get("atr_14_pct") is not None
-                else None
-            ),
-            atr_50_pct=(
-                to_decimal(raw["atr_50_pct"], "atr_50_pct")
-                if raw.get("atr_50_pct") is not None
-                else None
-            ),
-            atr_source=raw.get("atr_source"),
-            atr_date=raw.get("atr_date"),
-            lots=tuple(StoredLot.from_dict(item) for item in raw.get("lots", [])),
-        )
 
 
 @dataclass(frozen=True)
@@ -157,7 +125,7 @@ class HoldingsRepository(Protocol):
         self,
         symbol: str,
         *,
-        lot_type: Literal["base", "grid"],
+        lot_type: LotType,
         price: Decimal,
         shares: int,
         filled_at: str | None = None,
@@ -168,7 +136,7 @@ class HoldingsRepository(Protocol):
         symbol: str,
         lot_id: str,
         *,
-        lot_type: Literal["base", "grid"],
+        lot_type: LotType,
         price: Decimal,
         shares: int,
         filled_at: str | None = None,
@@ -185,22 +153,99 @@ class HoldingsRepository(Protocol):
     ) -> tuple[SettlementSummary, StoredHolding]: ...
 
 
-class JsonHoldingsStore:
-    """JSON-file implementation of HoldingsRepository."""
+def _to_stored_lot(model: HoldingLotModel) -> StoredLot:
+    return StoredLot(
+        id=model.id,
+        type=cast(LotType, model.type),
+        price=model.price,
+        shares=model.shares,
+        filled_at=model.filled_at,
+        note=model.note,
+    )
 
-    def __init__(self, path: Path) -> None:
-        self._store = JsonFileStore(path)
+
+def _to_stored_holding(model: HoldingModel) -> StoredHolding:
+    ordered_lots = sorted(model.lots, key=lambda item: item.sort_order)
+    return StoredHolding(
+        symbol=model.symbol,
+        budget=model.budget,
+        initial_price=model.initial_price,
+        base_ratio=model.base_ratio,
+        grid_step_atr_mult=model.grid_step_atr_mult,
+        trail_buffer_atr_mult=model.trail_buffer_atr_mult,
+        take_profit_atr_mult=model.take_profit_atr_mult,
+        max_depth_atr_mult=model.max_depth_atr_mult,
+        realized_profit=model.realized_profit,
+        base_profit_pool=model.base_profit_pool,
+        atr_14_pct=model.atr_14_pct,
+        atr_50_pct=model.atr_50_pct,
+        atr_source=cast(AtrSource | None, model.atr_source),
+        atr_date=model.atr_date,
+        lots=tuple(_to_stored_lot(lot) for lot in ordered_lots),
+    )
+
+
+class SqlAlchemyHoldingsStore:
+    """SQLAlchemy 2.0 PostgreSQL implementation of HoldingsRepository."""
+
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        *,
+        session_id: str = DEFAULT_SESSION_ID,
+    ) -> None:
+        self._session_factory = session_factory
+        self._session_id = session_id
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    def _find_holding(
+        self,
+        db: Session,
+        normalized_symbol: str,
+        *,
+        for_update: bool = False,
+    ) -> HoldingModel | None:
+        stmt = (
+            select(HoldingModel)
+            .where(
+                HoldingModel.session_id == self._session_id,
+                HoldingModel.symbol == normalized_symbol,
+            )
+            .options(selectinload(HoldingModel.lots))
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        return db.scalar(stmt)
+
+    def _require_holding(
+        self,
+        db: Session,
+        normalized_symbol: str,
+        *,
+        for_update: bool = False,
+    ) -> HoldingModel:
+        model = self._find_holding(db, normalized_symbol, for_update=for_update)
+        if model is None:
+            raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
+        return model
 
     def list_symbols(self) -> list[str]:
-        data = self._store.read()
-        return sorted(data.keys())
+        stmt = (
+            select(HoldingModel.symbol)
+            .where(HoldingModel.session_id == self._session_id)
+            .order_by(HoldingModel.symbol.asc())
+        )
+        with self._session_factory() as db:
+            return list(db.scalars(stmt).all())
 
     def get(self, symbol: str) -> StoredHolding:
         normalized_symbol = symbol.upper()
-        data = self._store.read()
-        if normalized_symbol not in data:
-            raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
-        return StoredHolding.from_dict(data[normalized_symbol])
+        with self._session_factory() as db:
+            model = self._require_holding(db, normalized_symbol)
+            return _to_stored_holding(model)
 
     def upsert_params(
         self,
@@ -222,7 +267,6 @@ class JsonHoldingsStore:
     ) -> StoredHolding:
         normalized_symbol = validate_symbol(symbol)
 
-        # Validate paired ATR presence before acquiring lock
         atr_14_provided = atr_14_pct is not UNSET
         atr_50_provided = atr_50_pct is not UNSET
         if atr_14_provided != atr_50_provided:
@@ -237,12 +281,8 @@ class JsonHoldingsStore:
         ):
             raise ValidationError("atr_source 只能為 'fetched' 或 'manual'")
 
-        def _mutate(data: dict[str, Any]) -> StoredHolding:
-            existing = (
-                StoredHolding.from_dict(data[normalized_symbol])
-                if normalized_symbol in data
-                else None
-            )
+        with self._session_factory() as db, db.begin():
+            existing = self._find_holding(db, normalized_symbol, for_update=True)
 
             effective_realized_profit = (
                 realized_profit
@@ -293,8 +333,54 @@ class JsonHoldingsStore:
                     grid_step_atr_mult=grid_step_atr_mult,
                 )
 
-            existing_lots = list(existing.lots) if existing is not None else []
-            if len(existing_lots) == 0:
+            rounded_budget = round_price(budget)
+            rounded_initial_price = round_price(initial_price)
+            rounded_realized_profit = round_price(effective_realized_profit)
+            rounded_base_profit_pool = round_price(effective_base_profit_pool)
+            rounded_atr_14 = (
+                round_ratio(effective_atr_14_pct) if effective_atr_14_pct is not None else None
+            )
+            rounded_atr_50 = (
+                round_ratio(effective_atr_50_pct) if effective_atr_50_pct is not None else None
+            )
+
+            if existing is None:
+                model = HoldingModel(
+                    id=str(uuid.uuid4()),
+                    session_id=self._session_id,
+                    symbol=normalized_symbol,
+                    budget=rounded_budget,
+                    initial_price=rounded_initial_price,
+                    base_ratio=base_ratio,
+                    grid_step_atr_mult=grid_step_atr_mult,
+                    trail_buffer_atr_mult=trail_buffer_atr_mult,
+                    take_profit_atr_mult=take_profit_atr_mult,
+                    max_depth_atr_mult=max_depth_atr_mult,
+                    realized_profit=rounded_realized_profit,
+                    base_profit_pool=rounded_base_profit_pool,
+                    atr_14_pct=rounded_atr_14,
+                    atr_50_pct=rounded_atr_50,
+                    atr_source=effective_atr_source,
+                    atr_date=effective_atr_date,
+                )
+                db.add(model)
+            else:
+                model = existing
+                model.budget = rounded_budget
+                model.initial_price = rounded_initial_price
+                model.base_ratio = base_ratio
+                model.grid_step_atr_mult = grid_step_atr_mult
+                model.trail_buffer_atr_mult = trail_buffer_atr_mult
+                model.take_profit_atr_mult = take_profit_atr_mult
+                model.max_depth_atr_mult = max_depth_atr_mult
+                model.realized_profit = rounded_realized_profit
+                model.base_profit_pool = rounded_base_profit_pool
+                model.atr_14_pct = rounded_atr_14
+                model.atr_50_pct = rounded_atr_50
+                model.atr_source = effective_atr_source
+                model.atr_date = effective_atr_date
+
+            if len(model.lots) == 0:
                 initial_base_shares = compute_initial_base_shares(
                     budget=budget,
                     realized_profit=effective_realized_profit,
@@ -302,58 +388,34 @@ class JsonHoldingsStore:
                     initial_price=initial_price,
                 )
                 if initial_base_shares > 0:
-                    existing_lots = [
-                        StoredLot(
+                    model.lots.append(
+                        HoldingLotModel(
                             id=str(uuid.uuid4()),
+                            holding_id=model.id,
+                            session_id=self._session_id,
                             type="base",
-                            price=round_price(initial_price),
+                            price=rounded_initial_price,
                             shares=initial_base_shares,
                             filled_at=None,
                             note=None,
+                            sort_order=0,
                         )
-                    ]
+                    )
 
-            updated = StoredHolding(
-                symbol=normalized_symbol,
-                budget=round_price(budget),
-                initial_price=round_price(initial_price),
-                base_ratio=base_ratio,
-                grid_step_atr_mult=grid_step_atr_mult,
-                trail_buffer_atr_mult=trail_buffer_atr_mult,
-                take_profit_atr_mult=take_profit_atr_mult,
-                max_depth_atr_mult=max_depth_atr_mult,
-                realized_profit=round_price(effective_realized_profit),
-                base_profit_pool=round_price(effective_base_profit_pool),
-                atr_14_pct=(
-                    round_ratio(effective_atr_14_pct) if effective_atr_14_pct is not None else None
-                ),
-                atr_50_pct=(
-                    round_ratio(effective_atr_50_pct) if effective_atr_50_pct is not None else None
-                ),
-                atr_source=effective_atr_source,
-                atr_date=effective_atr_date,
-                lots=tuple(existing_lots),
-            )
-            data[normalized_symbol] = updated.to_dict()
-            return updated
-
-        return self._store.update(_mutate)
+            db.flush()
+            return _to_stored_holding(model)
 
     def delete_symbol(self, symbol: str) -> None:
         normalized_symbol = symbol.upper()
-
-        def _mutate(data: dict[str, Any]) -> None:
-            if normalized_symbol not in data:
-                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
-            del data[normalized_symbol]
-
-        self._store.update(_mutate)
+        with self._session_factory() as db, db.begin():
+            model = self._require_holding(db, normalized_symbol, for_update=True)
+            db.delete(model)
 
     def add_lot(
         self,
         symbol: str,
         *,
-        lot_type: Literal["base", "grid"],
+        lot_type: LotType,
         price: Decimal,
         shares: int,
         filled_at: str | None = None,
@@ -362,52 +424,42 @@ class JsonHoldingsStore:
         normalized_symbol = symbol.upper()
         validate_lot_fields(lot_type, price, shares)
 
-        def _mutate(data: dict[str, Any]) -> tuple[str, StoredHolding]:
-            if normalized_symbol not in data:
-                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
-            holding = StoredHolding.from_dict(data[normalized_symbol])
-            if lot_type == "base" and any(lot.type == "base" for lot in holding.lots):
-                raise BaseLotExistsError(
-                    f"代號 {normalized_symbol} 已存在底倉（base lot），不可重複新增"
+        try:
+            with self._session_factory() as db, db.begin():
+                model = self._require_holding(db, normalized_symbol, for_update=True)
+                if lot_type == "base" and any(lot.type == "base" for lot in model.lots):
+                    raise BaseLotExistsError(
+                        f"代號 {normalized_symbol} 已存在底倉（base lot），不可重複新增"
+                    )
+
+                new_id = str(uuid.uuid4())
+                next_sort_order = max((lot.sort_order for lot in model.lots), default=-1) + 1
+                model.lots.append(
+                    HoldingLotModel(
+                        id=new_id,
+                        holding_id=model.id,
+                        session_id=self._session_id,
+                        type=lot_type,
+                        price=round_price(price),
+                        shares=shares,
+                        filled_at=filled_at,
+                        note=note,
+                        sort_order=next_sort_order,
+                    )
                 )
-
-            new_id = str(uuid.uuid4())
-            new_lot = StoredLot(
-                id=new_id,
-                type=lot_type,
-                price=round_price(price),
-                shares=shares,
-                filled_at=filled_at,
-                note=note,
-            )
-            updated = StoredHolding(
-                symbol=holding.symbol,
-                budget=holding.budget,
-                initial_price=holding.initial_price,
-                base_ratio=holding.base_ratio,
-                grid_step_atr_mult=holding.grid_step_atr_mult,
-                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
-                take_profit_atr_mult=holding.take_profit_atr_mult,
-                max_depth_atr_mult=holding.max_depth_atr_mult,
-                realized_profit=holding.realized_profit,
-                base_profit_pool=holding.base_profit_pool,
-                atr_14_pct=holding.atr_14_pct,
-                atr_50_pct=holding.atr_50_pct,
-                atr_source=holding.atr_source,
-                atr_date=holding.atr_date,
-                lots=holding.lots + (new_lot,),
-            )
-            data[normalized_symbol] = updated.to_dict()
-            return new_id, updated
-
-        return self._store.update(_mutate)
+                db.flush()
+                return new_id, _to_stored_holding(model)
+        except IntegrityError as exc:  # pragma: no cover - defensive race guard
+            raise BaseLotExistsError(
+                f"代號 {normalized_symbol} 已存在底倉（base lot），不可重複新增"
+            ) from exc
 
     def update_lot(
         self,
         symbol: str,
         lot_id: str,
         *,
-        lot_type: Literal["base", "grid"],
+        lot_type: LotType,
         price: Decimal,
         shares: int,
         filled_at: str | None = None,
@@ -416,85 +468,40 @@ class JsonHoldingsStore:
         normalized_symbol = symbol.upper()
         validate_lot_fields(lot_type, price, shares)
 
-        def _mutate(data: dict[str, Any]) -> StoredHolding:
-            if normalized_symbol not in data:
-                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
-            holding = StoredHolding.from_dict(data[normalized_symbol])
-            target_index = next(
-                (lot_index for lot_index, lot in enumerate(holding.lots) if lot.id == lot_id),
-                None,
-            )
-            if target_index is None:
-                raise NotFoundError(f"找不到持股編號 {lot_id}")
+        try:
+            with self._session_factory() as db, db.begin():
+                model = self._require_holding(db, normalized_symbol, for_update=True)
+                target = next((lot for lot in model.lots if lot.id == lot_id), None)
+                if target is None:
+                    raise NotFoundError(f"找不到持股編號 {lot_id}")
 
-            if lot_type == "base" and any(
-                lot.type == "base" and lot.id != lot_id for lot in holding.lots
-            ):
-                raise BaseLotExistsError(f"代號 {normalized_symbol} 已存在其他底倉（base lot）")
+                if lot_type == "base" and any(
+                    lot.type == "base" and lot.id != lot_id for lot in model.lots
+                ):
+                    raise BaseLotExistsError(f"代號 {normalized_symbol} 已存在其他底倉（base lot）")
 
-            new_lots = list(holding.lots)
-            new_lots[target_index] = StoredLot(
-                id=lot_id,
-                type=lot_type,
-                price=round_price(price),
-                shares=shares,
-                filled_at=filled_at,
-                note=note,
-            )
-            updated = StoredHolding(
-                symbol=holding.symbol,
-                budget=holding.budget,
-                initial_price=holding.initial_price,
-                base_ratio=holding.base_ratio,
-                grid_step_atr_mult=holding.grid_step_atr_mult,
-                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
-                take_profit_atr_mult=holding.take_profit_atr_mult,
-                max_depth_atr_mult=holding.max_depth_atr_mult,
-                realized_profit=holding.realized_profit,
-                base_profit_pool=holding.base_profit_pool,
-                atr_14_pct=holding.atr_14_pct,
-                atr_50_pct=holding.atr_50_pct,
-                atr_source=holding.atr_source,
-                atr_date=holding.atr_date,
-                lots=tuple(new_lots),
-            )
-            data[normalized_symbol] = updated.to_dict()
-            return updated
-
-        return self._store.update(_mutate)
+                target.type = lot_type
+                target.price = round_price(price)
+                target.shares = shares
+                target.filled_at = filled_at
+                target.note = note
+                db.flush()
+                return _to_stored_holding(model)
+        except IntegrityError as exc:  # pragma: no cover - defensive race guard
+            raise BaseLotExistsError(
+                f"代號 {normalized_symbol} 已存在其他底倉（base lot）"
+            ) from exc
 
     def delete_lot(self, symbol: str, lot_id: str) -> StoredHolding:
         normalized_symbol = symbol.upper()
-
-        def _mutate(data: dict[str, Any]) -> StoredHolding:
-            if normalized_symbol not in data:
-                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
-            holding = StoredHolding.from_dict(data[normalized_symbol])
-            new_lots = [lot for lot in holding.lots if lot.id != lot_id]
-            if len(new_lots) == len(holding.lots):
+        with self._session_factory() as db, db.begin():
+            model = self._require_holding(db, normalized_symbol, for_update=True)
+            target = next((lot for lot in model.lots if lot.id == lot_id), None)
+            if target is None:
                 raise NotFoundError(f"找不到持股編號 {lot_id}")
-
-            updated = StoredHolding(
-                symbol=holding.symbol,
-                budget=holding.budget,
-                initial_price=holding.initial_price,
-                base_ratio=holding.base_ratio,
-                grid_step_atr_mult=holding.grid_step_atr_mult,
-                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
-                take_profit_atr_mult=holding.take_profit_atr_mult,
-                max_depth_atr_mult=holding.max_depth_atr_mult,
-                realized_profit=holding.realized_profit,
-                base_profit_pool=holding.base_profit_pool,
-                atr_14_pct=holding.atr_14_pct,
-                atr_50_pct=holding.atr_50_pct,
-                atr_source=holding.atr_source,
-                atr_date=holding.atr_date,
-                lots=tuple(new_lots),
-            )
-            data[normalized_symbol] = updated.to_dict()
-            return updated
-
-        return self._store.update(_mutate)
+            model.lots.remove(target)
+            db.flush()
+            return _to_stored_holding(model)
 
     def settle_lot(
         self,
@@ -505,83 +512,52 @@ class JsonHoldingsStore:
         retain_shares: int | None = None,
     ) -> tuple[SettlementSummary, StoredHolding]:
         normalized_symbol = symbol.upper()
-
-        def _mutate(data: dict[str, Any]) -> tuple[SettlementSummary, StoredHolding]:
-            if normalized_symbol not in data:
-                raise NotFoundError(f"找不到代號 {normalized_symbol} 的持股設定")
-            holding = StoredHolding.from_dict(data[normalized_symbol])
-
-            target_lot = next((lot for lot in holding.lots if lot.id == lot_id), None)
+        with self._session_factory() as db, db.begin():
+            model = self._require_holding(db, normalized_symbol, for_update=True)
+            target_lot = next((lot for lot in model.lots if lot.id == lot_id), None)
             if target_lot is None:
                 raise NotFoundError(f"找不到持股編號 {lot_id}")
 
-            base_lot = next((lot for lot in holding.lots if lot.type == "base"), None)
+            base_lot = next((lot for lot in model.lots if lot.type == "base"), None)
             settlement = compute_settlement(
-                lot_type=target_lot.type,
+                lot_type=cast(LotType, target_lot.type),
                 lot_price=target_lot.price,
                 lot_shares=target_lot.shares,
                 exit_price=exit_price,
                 retain_shares=retain_shares,
-                base_ratio=holding.base_ratio,
-                realized_profit=holding.realized_profit,
-                base_profit_pool=holding.base_profit_pool,
+                base_ratio=model.base_ratio,
+                realized_profit=model.realized_profit,
+                base_profit_pool=model.base_profit_pool,
                 existing_base_shares=base_lot.shares if base_lot is not None else None,
                 existing_base_price=base_lot.price if base_lot is not None else None,
             )
 
-            new_lots: list[StoredLot] = []
-            for lot in holding.lots:
-                if lot.id == lot_id:
-                    continue
-                if base_lot is not None and lot.id == base_lot.id and settlement.retain_shares > 0:
-                    assert settlement.new_base_shares is not None
-                    assert settlement.new_base_price is not None
-                    new_lots.append(
-                        StoredLot(
-                            id=lot.id,
+            model.lots.remove(target_lot)
+            if settlement.retain_shares > 0:
+                assert settlement.new_base_shares is not None
+                assert settlement.new_base_price is not None
+                if base_lot is not None:
+                    base_lot.shares = settlement.new_base_shares
+                    base_lot.price = settlement.new_base_price
+                else:
+                    min_sort_order = min((lot.sort_order for lot in model.lots), default=0)
+                    model.lots.append(
+                        HoldingLotModel(
+                            id=str(uuid.uuid4()),
+                            holding_id=model.id,
+                            session_id=self._session_id,
                             type="base",
                             price=settlement.new_base_price,
                             shares=settlement.new_base_shares,
-                            filled_at=lot.filled_at,
-                            note=lot.note,
+                            filled_at=None,
+                            note=None,
+                            sort_order=min_sort_order - 1,
                         )
                     )
-                else:
-                    new_lots.append(lot)
 
-            if base_lot is None and settlement.retain_shares > 0:
-                assert settlement.new_base_shares is not None
-                assert settlement.new_base_price is not None
-                new_lots.insert(
-                    0,
-                    StoredLot(
-                        id=str(uuid.uuid4()),
-                        type="base",
-                        price=settlement.new_base_price,
-                        shares=settlement.new_base_shares,
-                        filled_at=None,
-                        note=None,
-                    ),
-                )
-
-            updated = StoredHolding(
-                symbol=holding.symbol,
-                budget=holding.budget,
-                initial_price=holding.initial_price,
-                base_ratio=holding.base_ratio,
-                grid_step_atr_mult=holding.grid_step_atr_mult,
-                trail_buffer_atr_mult=holding.trail_buffer_atr_mult,
-                take_profit_atr_mult=holding.take_profit_atr_mult,
-                max_depth_atr_mult=holding.max_depth_atr_mult,
-                realized_profit=settlement.new_realized_profit,
-                base_profit_pool=settlement.new_base_profit_pool,
-                atr_14_pct=holding.atr_14_pct,
-                atr_50_pct=holding.atr_50_pct,
-                atr_source=holding.atr_source,
-                atr_date=holding.atr_date,
-                lots=tuple(new_lots),
-            )
-            data[normalized_symbol] = updated.to_dict()
+            model.realized_profit = settlement.new_realized_profit
+            model.base_profit_pool = settlement.new_base_profit_pool
+            db.flush()
 
             summary = SettlementSummary(
                 lot_id=lot_id,
@@ -592,6 +568,4 @@ class JsonHoldingsStore:
                 realized_profit=settlement.new_realized_profit,
                 base_profit_pool=settlement.new_base_profit_pool,
             )
-            return summary, updated
-
-        return self._store.update(_mutate)
+            return summary, _to_stored_holding(model)

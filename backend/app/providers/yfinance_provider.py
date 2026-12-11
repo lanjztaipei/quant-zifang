@@ -8,7 +8,6 @@ import tempfile
 import threading
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 import certifi
 import pandas as pd
@@ -16,11 +15,11 @@ import yfinance as yf
 
 from app.core.atr import OHLCBar, compute_wilder_atr, filter_closed_bars
 from app.core.calendar import get_latest_closed_session
-from app.core.decimal_utils import fmt_price, fmt_ratio, round_price, to_decimal
+from app.core.decimal_utils import round_price, to_decimal
 from app.core.errors import NotFoundError, ValidationError
 from app.core.strategy import WarningItem, validate_symbol
 from app.providers.base import Clock, MarketDataFetcher, MarketDataResult
-from app.storage.json_store import JsonFileStore
+from app.storage.atr_cache_store import AtrCacheEntry, AtrCacheRepository
 
 MIN_BARS_FOR_ATR50 = 51
 
@@ -95,17 +94,17 @@ class YFinanceFetcher:
 
 
 class MarketDataProvider:
-    """Market data & ATR provider with XNYS calendar awareness and JSON caching."""
+    """Market data & ATR provider with XNYS calendar awareness and PostgreSQL caching."""
 
     def __init__(
         self,
         *,
         fetcher: MarketDataFetcher,
-        cache_path: Path,
+        cache_repo: AtrCacheRepository,
         clock: Clock,
     ) -> None:
         self._fetcher = fetcher
-        self._cache_store = JsonFileStore(cache_path)
+        self._cache_repo = cache_repo
         self._clock = clock
 
     def get_market_data(self, symbol: str, force_refresh: bool = False) -> MarketDataResult:
@@ -115,15 +114,14 @@ class MarketDataProvider:
         cache_key = f"{normalized_symbol}_{latest_session.isoformat()}"
 
         if not force_refresh:
-            cache_data = self._cache_store.read()
-            cached = cache_data.get(cache_key)
-            if isinstance(cached, dict):
+            cached = self._cache_repo.get(cache_key)
+            if cached is not None:
                 return MarketDataResult(
                     symbol=normalized_symbol,
-                    trading_date=date.fromisoformat(str(cached["trading_date"])),
-                    close=to_decimal(cached["close"], "close"),
-                    atr_14_pct=to_decimal(cached["atr_14_pct"], "atr_14_pct"),
-                    atr_50_pct=to_decimal(cached["atr_50_pct"], "atr_50_pct"),
+                    trading_date=cached.trading_date,
+                    close=cached.close,
+                    atr_14_pct=cached.atr_14_pct,
+                    atr_50_pct=cached.atr_50_pct,
                     cache_hit=True,
                     warnings=(),
                 )
@@ -155,18 +153,17 @@ class MarketDataProvider:
                 ),
             )
         else:
-            entry: dict[str, Any] = {
-                "trading_date": actual_date.isoformat(),
-                "close": fmt_price(latest_close),
-                "atr_14_pct": fmt_ratio(atr_14.atr_pct_rounded),
-                "atr_50_pct": fmt_ratio(atr_50.atr_pct_rounded),
-                "fetched_at": now.isoformat(),
-            }
-
-            def _write_cache(data: dict[str, Any]) -> None:
-                data[cache_key] = entry
-
-            self._cache_store.update(_write_cache)
+            self._cache_repo.upsert(
+                AtrCacheEntry(
+                    cache_key=cache_key,
+                    symbol=normalized_symbol,
+                    trading_date=actual_date,
+                    close=latest_close,
+                    atr_14_pct=atr_14.atr_pct_rounded,
+                    atr_50_pct=atr_50.atr_pct_rounded,
+                    fetched_at=now,
+                )
+            )
 
         return MarketDataResult(
             symbol=normalized_symbol,

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 
 def test_gc05d_levels_exceed_100_returns_422(make_client) -> None:
     client = make_client()
@@ -198,7 +196,7 @@ def test_calculator_compute_rebalance_fixed_anchor_and_absolute_levels(make_clie
     ]
 
 
-def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_client) -> None:
+def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(make_client) -> None:
     client = make_client()
 
     # GC-05H: PUT /holdings/AAPL (no lots yet) -> auto-creates base lot 30 @ 100.00
@@ -224,16 +222,15 @@ def test_gc05f_gc05h_gc05i_gc05j_gc05k_holdings_lifecycle(tmp_path: Path, make_c
     assert base_lot["shares"] == 30
     assert base_lot["id"]
 
-    # GC-05F: POST /holdings/AAPL/lots adding second base lot -> 409 BASE_LOT_EXISTS & file untouched
-    holdings_file = tmp_path / "holdings.json"
-    before_text = holdings_file.read_text(encoding="utf-8")
+    # GC-05F: POST /holdings/AAPL/lots adding second base lot -> 409 BASE_LOT_EXISTS & DB untouched
+    before_state = client.get("/api/v1/holdings/AAPL").json()
     resp_f = client.post(
         "/api/v1/holdings/AAPL/lots",
         json={"type": "base", "price": 95, "shares": 10},
     )
     assert resp_f.status_code == 409
     assert resp_f.json()["code"] == "BASE_LOT_EXISTS"
-    assert holdings_file.read_text(encoding="utf-8") == before_text
+    assert client.get("/api/v1/holdings/AAPL").json() == before_state
 
     # GC-05I: PUT /holdings/AAPL changing initial_price to 90 -> existing base lot untouched
     resp_i = client.put(
