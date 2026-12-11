@@ -46,3 +46,10 @@ class ForbiddenError(DomainError):
 
     status_code = 403
     code = "FORBIDDEN"
+
+
+class MarketDataUnavailableError(DomainError):
+    """HTTP 503 error when upstream market data fails and no fallback is available."""
+
+    status_code = 503
+    code = "MARKET_DATA_UNAVAILABLE"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import tempfile
@@ -16,10 +17,12 @@ import yfinance as yf
 from app.core.atr import OHLCBar, compute_wilder_atr, filter_closed_bars
 from app.core.calendar import get_latest_closed_session
 from app.core.decimal_utils import round_price, to_decimal
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import MarketDataUnavailableError, NotFoundError, ValidationError
 from app.core.strategy import WarningItem, validate_symbol
 from app.providers.base import Clock, MarketDataFetcher, MarketDataResult
 from app.storage.atr_cache_store import AtrCacheEntry, AtrCacheRepository
+
+logger = logging.getLogger("app.providers")
 
 MIN_BARS_FOR_ATR50 = 51
 
@@ -102,10 +105,27 @@ class MarketDataProvider:
         fetcher: MarketDataFetcher,
         cache_repo: AtrCacheRepository,
         clock: Clock,
+        fallback_fetcher: MarketDataFetcher | None = None,
     ) -> None:
         self._fetcher = fetcher
         self._cache_repo = cache_repo
         self._clock = clock
+        self._fallback_fetcher = fallback_fetcher
+
+    def _try_fallback_bars(
+        self,
+        normalized_symbol: str,
+        latest_session: date,
+    ) -> list[OHLCBar] | None:
+        if self._fallback_fetcher is None:
+            return None
+        fallback_raw = self._fallback_fetcher.fetch_daily_bars(normalized_symbol)
+        if not fallback_raw:
+            return None
+        fallback_closed = filter_closed_bars(fallback_raw, latest_session)
+        if len(fallback_closed) < MIN_BARS_FOR_ATR50:
+            return None
+        return fallback_closed
 
     def get_market_data(self, symbol: str, force_refresh: bool = False) -> MarketDataResult:
         normalized_symbol = validate_symbol(symbol)
@@ -126,15 +146,41 @@ class MarketDataProvider:
                     warnings=(),
                 )
 
-        raw_bars = self._fetcher.fetch_daily_bars(normalized_symbol)
-        if not raw_bars:
-            raise NotFoundError(f"查無代號 {normalized_symbol} 的行情資料")
-
-        closed_bars = filter_closed_bars(raw_bars, latest_session)
-        if len(closed_bars) < MIN_BARS_FOR_ATR50:
-            raise ValidationError(
-                f"代號 {normalized_symbol} 已收盤 K 棒僅 {len(closed_bars)} 根，少於 {MIN_BARS_FOR_ATR50} 根無法計算 ATR50"
+        used_fallback = False
+        closed_bars: list[OHLCBar]
+        try:
+            raw_bars = self._fetcher.fetch_daily_bars(normalized_symbol)
+        except Exception as exc:
+            logger.warning(
+                "Live market fetch failed for %s (%s); checking demo fallback",
+                normalized_symbol,
+                exc,
             )
+            fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
+            if fallback_bars is None:
+                raise MarketDataUnavailableError(
+                    f"無法取得代號 {normalized_symbol} 的即時行情資料，請稍後再試"
+                ) from exc
+            closed_bars = fallback_bars
+            used_fallback = True
+        else:
+            if not raw_bars:
+                fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
+                if fallback_bars is None:
+                    raise NotFoundError(f"查無代號 {normalized_symbol} 的行情資料")
+                closed_bars = fallback_bars
+                used_fallback = True
+            else:
+                closed_bars = filter_closed_bars(raw_bars, latest_session)
+                if len(closed_bars) < MIN_BARS_FOR_ATR50:
+                    fallback_bars = self._try_fallback_bars(normalized_symbol, latest_session)
+                    if fallback_bars is None:
+                        raise ValidationError(
+                            f"代號 {normalized_symbol} 已收盤 K 棒僅 {len(closed_bars)} 根，"
+                            f"少於 {MIN_BARS_FOR_ATR50} 根無法計算 ATR50"
+                        )
+                    closed_bars = fallback_bars
+                    used_fallback = True
 
         atr_14 = compute_wilder_atr(closed_bars, 14)
         atr_50 = compute_wilder_atr(closed_bars, 50)
@@ -142,7 +188,17 @@ class MarketDataProvider:
         latest_close = round_price(closed_bars[-1].close)
 
         warnings: tuple[WarningItem, ...] = ()
-        if actual_date != latest_session:
+        if used_fallback:
+            warnings = (
+                WarningItem(
+                    code="DEMO_SNAPSHOT_FALLBACK",
+                    message=(
+                        f"即時行情暫時無法取得（可能受雲端限流影響），已自動降級使用內建歷史快照資料"
+                        f"（資料日期 {actual_date.isoformat()}），未寫入快取。"
+                    ),
+                ),
+            )
+        elif actual_date != latest_session:
             warnings = (
                 WarningItem(
                     code="STALE_MARKET_DATA",
