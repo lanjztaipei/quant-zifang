@@ -1,0 +1,201 @@
+import Decimal from "decimal.js";
+import { ArrowDownLeft, CheckCircle2, Layers } from "lucide-react";
+import type { ComputedLot, StrategyMode } from "../../types/api";
+import {
+  formatCurrency,
+  formatPercent,
+  formatPrice,
+  formatShares,
+} from "../../utils/format";
+
+export interface HoldingsOrdersTableProps {
+  holdings: ComputedLot[];
+  mode: StrategyMode;
+}
+
+export function HoldingsOrdersTable({
+  holdings,
+  mode,
+}: HoldingsOrdersTableProps) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <Layers className="h-4 w-4 text-indigo-600" />
+            <span>
+              {mode === "new"
+                ? "建議初始底倉（New Position Base）"
+                : "既有持股與停利子母單（Holdings & Take-Profit Bracket）"}
+            </span>
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            網格部位依停利價由低至高遞進累計底倉獲利池，並自動計算「少賣留股」與反向回補子單（Reverse Buy）
+          </p>
+        </div>
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-semibold text-slate-700">
+          {holdings.length} 筆
+        </span>
+      </div>
+
+      {holdings.length === 0 ? (
+        <div className="px-5 py-8 text-center text-sm text-slate-500">
+          目前尚無持股或建議底倉股數為 0（請檢查預算與基準價設定）
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[920px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                <th className="px-4 py-3">類型 / 備註</th>
+                <th className="px-3 py-3 text-right">成交價</th>
+                <th className="px-3 py-3 text-right">持股數</th>
+                <th className="px-3 py-3 text-right">投入成本</th>
+                <th className="px-3 py-3 text-right">停利觸發 / 追蹤</th>
+                <th className="px-3 py-3 text-right">賣出 / 留股</th>
+                <th className="px-3 py-3 text-right">預估獲利 / 結餘池</th>
+                <th className="px-4 py-3 text-right">
+                  反向回補子單 (STP_LMT)
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {holdings.map((lot, idx) => {
+                const cost = new Decimal(lot.price).times(lot.shares).toFixed(2);
+                const isBase = lot.type === "base";
+
+                return (
+                  <tr
+                    key={lot.id ?? `${lot.type}-${idx}`}
+                    className="transition-colors hover:bg-slate-50/70"
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                            isBase
+                              ? "bg-slate-900 text-white"
+                              : "bg-sky-100 text-sky-800"
+                          }`}
+                        >
+                          {lot.type}
+                        </span>
+                        <span className="font-medium text-slate-800">
+                          {lot.note || (isBase ? "核心底倉" : `網格部位 #${idx}`)}
+                        </span>
+                      </div>
+                      {lot.filled_at && (
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                          {lot.filled_at}
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono font-semibold text-slate-900">
+                      {formatPrice(lot.price)}
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono font-semibold text-slate-900">
+                      {formatShares(lot.shares)}
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono text-slate-700">
+                      {formatCurrency(cost)}
+                    </td>
+
+                    <td className="px-3 py-3 text-right">
+                      {isBase ? (
+                        <span className="text-slate-400">底倉不掛停利</span>
+                      ) : (
+                        <div>
+                          <div className="flex items-center justify-end gap-1.5">
+                            {lot.take_profit_reached && (
+                              <span
+                                title="目前市價已達停利觸發價"
+                                className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                已達標
+                              </span>
+                            )}
+                            <span className="tabular-nums font-mono font-semibold text-emerald-700">
+                              {formatPrice(lot.take_profit_price)}
+                            </span>
+                          </div>
+                          <div className="tabular-nums mt-0.5 font-mono text-[11px] text-slate-400">
+                            TRAIL {formatPercent(lot.take_profit_trail_pct)}
+                          </div>
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="px-3 py-3 text-right">
+                      {isBase ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <div className="tabular-nums font-mono">
+                          <span className="font-semibold text-rose-700">
+                            賣 {formatShares(lot.sell_shares)}
+                          </span>
+                          <span className="mx-1 text-slate-300">/</span>
+                          <span
+                            className={
+                              lot.retain_shares > 0
+                                ? "font-semibold text-indigo-700"
+                                : "text-slate-500"
+                            }
+                          >
+                            留 {formatShares(lot.retain_shares)}
+                          </span>
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="px-3 py-3 text-right">
+                      {isBase ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <div className="tabular-nums font-mono">
+                          <div className="font-semibold text-emerald-700">
+                            {formatCurrency(lot.expected_profit, {
+                              signed: true,
+                            })}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            池餘 {formatCurrency(lot.projected_base_pool)}
+                          </div>
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="px-4 py-3 text-right">
+                      {lot.reverse_buy === null ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <div className="inline-flex flex-col items-end">
+                          <div className="flex items-center gap-1 font-mono font-semibold text-sky-700">
+                            <ArrowDownLeft className="h-3.5 w-3.5" />
+                            <span className="tabular-nums">
+                              觸發 {formatPrice(lot.reverse_buy.buy_trigger_price)}
+                            </span>
+                            <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] text-sky-800">
+                              {formatShares(lot.reverse_buy.shares)} 股
+                            </span>
+                          </div>
+                          <div className="tabular-nums mt-0.5 font-mono text-[11px] text-slate-500">
+                            止損 {formatPrice(lot.reverse_buy.buy_max_price)} / 限價{" "}
+                            {formatPrice(lot.reverse_buy.buy_stop_limit_price)}
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,161 @@
+import { AlertCircle, ArrowUpRight, Grid3x3 } from "lucide-react";
+import type { FutureGridLevel } from "../../types/api";
+import {
+  formatCurrency,
+  formatPercent,
+  formatPrice,
+  formatShares,
+} from "../../utils/format";
+
+export interface FutureGridTableProps {
+  levels: FutureGridLevel[];
+}
+
+export function FutureGridTable({ levels }: FutureGridTableProps) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <Grid3x3 className="h-4 w-4 text-sky-600" />
+            <span>未來加碼網格表（Future Grid &amp; Reverse Sell Bracket）</span>
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            以固定錨點 <code className="font-mono text-slate-700">initial_price</code>{" "}
+            依絕對層數展開；買入採 <code className="font-mono text-slate-700">STP_LMT</code>，反向停利採{" "}
+            <code className="font-mono text-slate-700">TRAIL</code>
+          </p>
+        </div>
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-semibold text-slate-700">
+          {levels.length} 層
+        </span>
+      </div>
+
+      {levels.length === 0 ? (
+        <div className="px-5 py-8 text-center text-sm text-slate-500">
+          目前沒有剩餘可排程的未來加碼網格層數
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[980px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                <th className="px-4 py-3">層數</th>
+                <th className="px-3 py-3 text-right">買入觸發價</th>
+                <th className="px-3 py-3 text-right">追蹤 / 止損 / 限價</th>
+                <th className="px-3 py-3 text-right">買入股數</th>
+                <th className="px-3 py-3 text-right">累積投入金額</th>
+                <th className="px-3 py-3 text-right">反向停利觸發</th>
+                <th className="px-3 py-3 text-right">賣出 / 留股</th>
+                <th className="px-4 py-3 text-right">單層預估獲利 / 池餘</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {levels.map((row) => {
+                const isZeroShares = row.buy_shares === 0;
+                return (
+                  <tr
+                    key={row.level}
+                    className={`transition-colors ${
+                      row.breached
+                        ? "bg-amber-50/50 hover:bg-amber-50/80"
+                        : isZeroShares
+                          ? "bg-slate-50/40 text-slate-400"
+                          : "hover:bg-slate-50/70"
+                    }`}
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                          L{row.level}
+                        </span>
+                        {row.breached && (
+                          <span
+                            title="目前市價已低於或等於此層買入觸發價"
+                            className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                          >
+                            <AlertCircle className="h-3 w-3" />
+                            已觸及
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono font-semibold text-sky-700">
+                      {formatPrice(row.buy_trigger_price)}
+                    </td>
+
+                    <td className="px-3 py-3 text-right">
+                      <div className="tabular-nums font-mono text-slate-800">
+                        {formatPrice(row.buy_max_price)} /{" "}
+                        {formatPrice(row.buy_stop_limit_price)}
+                      </div>
+                      <div className="tabular-nums mt-0.5 font-mono text-[11px] text-slate-400">
+                        緩衝 {formatPercent(row.buy_trail_pct)}
+                      </div>
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono">
+                      {isZeroShares ? (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
+                          0 股
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-slate-900">
+                          {formatShares(row.buy_shares)}
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono font-medium text-indigo-700">
+                      {formatCurrency(row.cumulative_investment)}
+                    </td>
+
+                    <td className="px-3 py-3 text-right">
+                      <div className="inline-flex items-center justify-end gap-1 font-mono font-semibold text-emerald-700">
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <span className="tabular-nums">
+                          {formatPrice(row.reverse_sell.sell_trigger_price)}
+                        </span>
+                      </div>
+                      <div className="tabular-nums mt-0.5 font-mono text-[11px] text-slate-400">
+                        TRAIL {formatPercent(row.reverse_sell.sell_trail_pct)}
+                      </div>
+                    </td>
+
+                    <td className="tabular-nums px-3 py-3 text-right font-mono">
+                      <span className="font-semibold text-rose-700">
+                        賣 {formatShares(row.reverse_sell.sell_shares)}
+                      </span>
+                      <span className="mx-1 text-slate-300">/</span>
+                      <span
+                        className={
+                          row.reverse_sell.retain_shares > 0
+                            ? "font-semibold text-indigo-700"
+                            : "text-slate-500"
+                        }
+                      >
+                        留 {formatShares(row.reverse_sell.retain_shares)}
+                      </span>
+                    </td>
+
+                    <td className="tabular-nums px-4 py-3 text-right font-mono">
+                      <div className="font-semibold text-emerald-700">
+                        {formatCurrency(row.reverse_sell.expected_profit, {
+                          signed: true,
+                        })}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        池餘 {formatCurrency(row.reverse_sell.projected_base_pool)}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

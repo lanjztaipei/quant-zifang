@@ -1,6 +1,7 @@
 import { AppShell } from "./components/layout/AppShell";
 import { AppProvider } from "./context/AppContext";
 import { useApp } from "./context/useApp";
+import { CalculatorPage } from "./pages/CalculatorPage";
 import { PhasePlaceholderPage } from "./pages/PhasePlaceholderPage";
 
 function AppContent() {
@@ -8,7 +9,11 @@ function AppContent() {
 
   return (
     <AppShell>
-      <PhasePlaceholderPage tab={activeTab} />
+      {activeTab === "calculator" ? (
+        <CalculatorPage />
+      ) : (
+        <PhasePlaceholderPage tab={activeTab} />
+      )}
     </AppShell>
   );
 }
