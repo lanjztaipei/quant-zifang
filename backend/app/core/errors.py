@@ -39,3 +39,10 @@ class BaseLotExistsError(DomainError):
 
     status_code = 409
     code = "BASE_LOT_EXISTS"
+
+
+class ForbiddenError(DomainError):
+    """HTTP 403 forbidden error when an action is disabled in the current mode."""
+
+    status_code = 403
+    code = "FORBIDDEN"

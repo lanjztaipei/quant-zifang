@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import AppMode, Settings
+from app.config import AppMode, EnvName, Settings
 from app.core.atr import OHLCBar
 from app.db.session import create_db_engine, create_session_factory
 from app.main import create_app
@@ -29,6 +29,11 @@ class FixedClock:
 
     def now(self) -> datetime:
         return self._now
+
+    def advance(self, **kwargs: float) -> None:
+        from datetime import timedelta
+
+        self._now = self._now + timedelta(**kwargs)
 
 
 class FakeMarketDataFetcher:
@@ -49,6 +54,8 @@ class ClientFactory(Protocol):
         fetcher: FakeMarketDataFetcher | None = None,
         cors_origins: tuple[str, ...] = ("http://localhost:5173",),
         app_mode: AppMode = "self_hosted",
+        env: EnvName = "dev",
+        demo_session_ttl_hours: int = 24,
     ) -> TestClient: ...
 
 
@@ -102,12 +109,15 @@ def make_client(db_engine: Engine, clean_db: None) -> Iterator[ClientFactory]:
             fetcher: FakeMarketDataFetcher | None = None,
             cors_origins: tuple[str, ...] = ("http://localhost:5173",),
             app_mode: AppMode = "self_hosted",
+            env: EnvName = "dev",
+            demo_session_ttl_hours: int = 24,
         ) -> TestClient:
             settings = Settings(
-                env="dev",
+                env=env,
                 app_mode=app_mode,
                 log_level="INFO",
                 database_url=base_settings.database_url,
+                demo_session_ttl_hours=demo_session_ttl_hours,
                 cors_origins=cors_origins,
             )
             app = create_app(

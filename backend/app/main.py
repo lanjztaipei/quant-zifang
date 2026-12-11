@@ -16,19 +16,21 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.config import Settings
 from app.core.errors import DomainError
 from app.db.session import create_db_engine, create_session_factory
+from app.dependencies import set_demo_session_cookie
 from app.providers.base import Clock, MarketDataFetcher, SystemClock
 from app.providers.yfinance_provider import (
     MarketDataProvider,
     YFinanceFetcher,
     ensure_ascii_ca_bundle,
 )
-from app.routers import calculator, holdings, market
+from app.routers import calculator, demo, holdings, market
 from app.storage.atr_cache_store import SqlAlchemyAtrCacheStore
-from app.storage.holdings_store import DEFAULT_SESSION_ID, SqlAlchemyHoldingsStore
+from app.storage.demo_session import SqlAlchemyDemoSessionManager
 
 logger = logging.getLogger("app")
 
 HTTP_STATUS_CODE_MAP: dict[int, str] = {
+    403: "FORBIDDEN",
     404: "NOT_FOUND",
     409: "BASE_LOT_EXISTS",
     422: "VALIDATION_ERROR",
@@ -87,9 +89,10 @@ def create_app(
             cache_repo=atr_cache_repo,
             clock=active_clock,
         )
-        app_instance.state.holdings_repo = SqlAlchemyHoldingsStore(
+        app_instance.state.demo_session_manager = SqlAlchemyDemoSessionManager(
             session_factory,
-            session_id=DEFAULT_SESSION_ID,
+            clock=active_clock,
+            ttl_hours=resolved_settings.demo_session_ttl_hours,
         )
         logger.info(
             "Quant Zifang API started (env=%s, app_mode=%s, log_level=%s)",
@@ -121,11 +124,15 @@ def create_app(
     )
 
     @application.exception_handler(DomainError)
-    async def domain_error_handler(_request: Request, exc: DomainError) -> JSONResponse:
-        return JSONResponse(
+    async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+        error_response = JSONResponse(
             status_code=exc.status_code,
             content={"code": exc.code, "message": exc.message},
         )
+        cookie_sid = getattr(request.state, "demo_session_cookie_value", None)
+        if isinstance(cookie_sid, str) and resolved_settings.app_mode == "demo":
+            set_demo_session_cookie(error_response, resolved_settings, cookie_sid)
+        return error_response
 
     @application.exception_handler(RequestValidationError)
     async def request_validation_handler(
@@ -154,6 +161,7 @@ def create_app(
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    application.include_router(demo.router, prefix="/api/v1")
     application.include_router(market.router, prefix="/api/v1")
     application.include_router(calculator.router, prefix="/api/v1")
     application.include_router(holdings.router, prefix="/api/v1")
