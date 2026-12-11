@@ -100,7 +100,7 @@ def test_lifespan_initializes_resources_logging_and_ca_bundle_once(
         assert app.state.db_session_factory is not None
         assert app.state.atr_cache_repo is not None
         assert app.state.market_provider is not None
-        assert app.state.holdings_repo is not None
+        assert app.state.demo_session_manager is not None
 
         resp = client.get("/health")
         assert resp.status_code == 200
