@@ -51,6 +51,22 @@ jobs:
   test:
     name: Tests & Coverage (Pytest)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: quant_zifang
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d quant_zifang"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/quant_zifang
     defaults:
       run:
         working-directory: backend
@@ -62,6 +78,8 @@ jobs:
           cache-dependency-glob: "backend/uv.lock"
       - run: uv python install
       - run: uv sync --frozen
+      - run: uv run alembic upgrade head
+      - run: uv run alembic check
       - run: uv run pytest --cov=app --cov-report=term-missing --cov-report=xml -v
       - uses: actions/upload-artifact@v7
         if: always()
